@@ -1,0 +1,45 @@
+# Terraform: format/validate (+ plan when AWS is configured) on pull requests, apply on merge to main.
+name: infra
+on:
+  pull_request:
+    paths: ["infra/**", ".github/workflows/infra.yml"]
+  push:
+    branches: [main]
+    paths: ["infra/**", ".github/workflows/infra.yml"]
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+concurrency:
+  group: infra
+  cancel-in-progress: false
+env:
+  TF_IN_AUTOMATION: "1"
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'push' && 'production' || '' }}
+    defaults: { run: { working-directory: infra } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "~1.9" }
+      - run: terraform fmt -check -recursive
+      - name: Validate (no state needed)
+        run: terraform init -backend=false -input=false && terraform validate
+      - name: AWS credentials
+        if: vars.AWS_INFRA_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_INFRA_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Init with remote state
+        if: vars.AWS_INFRA_ROLE_ARN != ''
+        run: terraform init -input=false -reconfigure
+      - name: Plan
+        if: vars.AWS_INFRA_ROLE_ARN != '' && github.event_name == 'pull_request'
+        run: terraform plan -input=false -no-color -lock=false
+      - name: Apply
+        if: vars.AWS_INFRA_ROLE_ARN != '' && github.event_name == 'push'
+        run: terraform apply -input=false -auto-approve

@@ -1,0 +1,48 @@
+# Local stack. Development credentials only (not secret).
+#   docker compose up -d ipcc-pg                 # database only (pipeline, notebooks, uvicorn --reload)
+#   docker compose --profile app up -d --build   # + API on :8000 and web app on :8080
+services:
+  ipcc-pg:
+    image: pgvector/pgvector:pg16
+    container_name: ipcc-pg
+    environment:
+      POSTGRES_USER: ipcc
+      POSTGRES_PASSWORD: ipcc
+      POSTGRES_DB: ipcc
+    ports:
+      - "5433:5432"
+    volumes:
+      - ipcc_pgdata:/var/lib/postgresql/data
+    shm_size: 1g
+    command: ["postgres", "-c", "shared_buffers=1GB", "-c", "maintenance_work_mem=1GB", "-c", "work_mem=64MB"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ipcc -d ipcc"]
+      interval: 5s
+      retries: 10
+
+  backend:
+    profiles: ["app"]
+    build: ./backend
+    environment:
+      IPCC_DATABASE_URL: postgresql://ipcc:ipcc@ipcc-pg:5432/ipcc
+      IPCC_CORS_ORIGINS: http://localhost:8080,http://localhost:5173
+      IPCC_THREADS: "4"
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in .env}
+    volumes:
+      - ./output/figures:/data/figures:ro
+    ports:
+      - "8000:8000"
+    depends_on:
+      ipcc-pg:
+        condition: service_healthy
+
+  frontend:
+    profiles: ["app"]
+    build: ./frontend
+    ports:
+      - "8080:8080"
+    depends_on: [backend]
+
+volumes:
+  ipcc_pgdata:
+    name: ipcc_rag_ipcc_pgdata        # the existing volume holding the loaded corpus

@@ -1,0 +1,16 @@
+# Weekly rebuild without cache, so base images (python, nginx) pick up security patches.
+name: rebuild
+on:
+  schedule:
+    - cron: "0 4 * * 1"                 # Mondays 04:00 UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  rebuild:
+    uses: ./.github/workflows/deploy.yml
+    with:
+      no_cache: true
+    secrets: inherit

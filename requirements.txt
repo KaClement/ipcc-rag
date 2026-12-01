@@ -1,0 +1,5 @@
+# Everything for local development in one venv: pip install -r requirements.txt
+-r backend/requirements-dev.txt
+-r pipeline/requirements.txt
+# notebooks/retrieval_eval.ipynb only
+PyStemmer>=3.1

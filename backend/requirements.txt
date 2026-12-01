@@ -1,0 +1,10 @@
+# API runtime (the Docker image installs only this)
+fastapi>=0.115
+uvicorn[standard]>=0.30
+anthropic>=2.14
+pydantic>=2.14
+psycopg[binary]>=3.3
+numpy>=2.5
+# query embeddings (e5-large on CPU; the Dockerfile installs the CPU-only torch wheel)
+transformers>=5.24
+torch>=2.15

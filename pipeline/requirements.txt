@@ -1,0 +1,11 @@
+# Offline ingestion: PDF -> Docling JSON -> Parquet -> Postgres (reuses the backend package for db/embeddings)
+-r ../backend/requirements.txt
+docling>=2.153
+docling-core>=2.108
+pypdfium2>=5.15
+pandas>=3.1
+pyarrow>=26.0
+duckdb>=2.0
+pillow>=13.0
+python-dotenv>=1.2
+boto3[crt]>=1.40

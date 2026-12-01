@@ -1,0 +1,26 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# data and generated artefacts (PDFs, Docling JSON, Parquet, figures, embeddings, DB dumps)
+data/
+output/
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# node
+node_modules/
+dist/
+
+# editors / OS
+.vscode/*
+!.vscode/settings.json
+.idea/
+.DS_Store
