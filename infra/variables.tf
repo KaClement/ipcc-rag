@@ -85,7 +85,7 @@ variable "compose_version" {
 variable "site_address" {
   description = "Hostname of the app for HTTPS, e.g. \"ipcc.example.dev\" (its DNS A record must point to the Elastic IP); \":80\" = plain HTTP, no domain"
   type        = string
-  default     = ":80"
+  default     = "ipcc.clement-app.duckdns.org" # DuckDNS name, A record -> the Elastic IP
 }
 
 variable "alert_email" {
