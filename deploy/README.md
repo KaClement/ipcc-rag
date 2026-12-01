@@ -1,6 +1,6 @@
 # Deploying to AWS
 
-One spot instance (m7i-flex.large, or c7i-flex.large as fallback; eu-central-1b) runs the whole stack with docker compose: nginx +
+One spot instance (m7i-flex.large, 8 GB, eu-central-1b; sized to host a second app later) runs the whole stack with docker compose: nginx +
 web app on port 80, the API, Postgres and Redis. Images are built by GitHub Actions and stored in ECR.
 Expected cost: about **$40-45/month** (spot m7i-flex.large ~$34-39, 20 GB of disk ~$1.90, Elastic IP $3.65,
 ECR under $1), before the Anthropic API. The account is on the AWS **free plan**, which only launches Free

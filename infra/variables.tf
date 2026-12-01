@@ -26,15 +26,15 @@ variable "create_github_oidc_provider" {
 }
 
 variable "availability_zone" {
-  description = "Single AZ for the instance and its data volume (m7i-flex and c7i-flex spot capacity confirmed in 1b)"
+  description = "Single AZ for the instance and its data volume (m7i-flex.large spot capacity confirmed in 1a and 1b)"
   type        = string
   default     = "eu-central-1b"
 }
 
 variable "instance_types" {
-  description = "Spot instance types. The account is on the AWS free plan, which only launches Free Tier eligible types: of those, m7i-flex.large (8 GB) and c7i-flex.large (4 GB) have the memory the API needs. All must match var.architecture."
+  description = "Spot instance types. The account is on the AWS free plan, which only launches Free Tier eligible types; m7i-flex.large is the only one with 8 GB, room for this app and a second one. No 4 GB fallback (c7i-flex.large): two apps would not fit. Types must match var.architecture."
   type        = list(string)
-  default     = ["m7i-flex.large", "c7i-flex.large"]
+  default     = ["m7i-flex.large"]
 }
 
 variable "architecture" {

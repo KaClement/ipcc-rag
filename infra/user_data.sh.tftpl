@@ -16,7 +16,7 @@ for _ in $(seq 1 30); do
   sleep 10
 done
 
-# 2 GB swap: headroom (the c7i-flex fallback has 4 GB)
+# 2 GB swap: headroom for memory spikes
 if [ ! -f /swapfile ]; then
   fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile
 fi
