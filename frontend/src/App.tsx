@@ -32,14 +32,14 @@ function AskView() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function submit(e?: FormEvent, q = question, noCache = false) {
+  async function submit(e?: FormEvent, q = question) {
     e?.preventDefault();
     if (q.trim().length < 2) return;
     setLoading(true);
     setError(null);
     setResult(null);
     try {
-      setResult(await ask(q.trim(), noCache));
+      setResult(await ask(q.trim()));
     } catch (err) {
       setError(String(err));
     } finally {
@@ -70,20 +70,10 @@ function AskView() {
       {error && <p className="error">{error}</p>}
       {result && (
         <>
-          {result.cache && (
-            <div className="cached">
-              <span className="tag">cached</span>
-              {result.cache === "semantic"
-                ? <>Answer reused from a similar question: “{result.cached_question}” (similarity {result.similarity?.toFixed(3)}).</>
-                : <>Same question answered before.</>}
-              <button className="link" onClick={() => submit(undefined, question, true)}>Ask again without cache</button>
-            </div>
-          )}
           <article className="answer">{renderAnswer(result.answer)}</article>
           <p className="muted small">
             {result.tool_calls.length} tool calls
-            {result.cache ? "" : ` · ${result.usage.turns ?? "?"} turns`}
-            {result.usage.llm_cache_hits ? ` · ${result.usage.llm_cache_hits} Claude calls from cache` : ""}
+            {result.usage.turns ? ` · ${result.usage.turns} turns` : ""}
           </p>
           <h2>Sources</h2>
           <Passages items={result.sources} />
