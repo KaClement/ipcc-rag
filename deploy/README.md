@@ -1,13 +1,17 @@
 # Deploying to AWS
 
-One Graviton spot instance (t4g.medium, eu-central-1c) runs the whole stack with docker compose: nginx +
+One spot instance (m7i-flex.large, or c7i-flex.large as fallback; eu-central-1b) runs the whole stack with docker compose: nginx +
 web app on port 80, the API, Postgres and Redis. Images are built by GitHub Actions and stored in ECR.
-Expected cost: about **$19-20/month** (spot t4g.medium ~$13-15, 20 GB of disk ~$1.90, Elastic IP $3.65,
-ECR under $1), before the Anthropic API. t4g.medium is the cheapest 4 GB spot type in the region; 4 GB is
-the floor because the API keeps the e5-large embedding model in memory (about 1.3 GB).
+Expected cost: about **$40-45/month** (spot m7i-flex.large ~$34-39, 20 GB of disk ~$1.90, Elastic IP $3.65,
+ECR under $1), before the Anthropic API. The account is on the AWS **free plan**, which only launches Free
+Tier eligible instance types; m7i-flex.large and c7i-flex.large are the eligible ones with the 4 GB or more
+that the stack needs (the API keeps the e5-large embedding model in memory, about 1.3 GB). On a paid plan,
+a t4g.medium spot instance (arm64) would cost about $20/month: set `architecture = "arm64"`,
+`instance_types = ["t4g.medium"]` and build `linux/arm64` images.
+When the free plan ends (credits used up, or 6 months after sign-up) AWS suspends the account.
 
 ```
-merge to main ─► ci.yml (tests, scans) ─► build arm64 images ─► Trivy ─► push to ECR ─► SSM: deploy.sh <tag>
+merge to main ─► ci.yml (tests, scans) ─► build x86_64 images ─► Trivy ─► push to ECR ─► SSM: deploy.sh <tag>
                                                                                       (rollback if unhealthy)
 ```
 

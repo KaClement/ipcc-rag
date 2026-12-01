@@ -26,15 +26,25 @@ variable "create_github_oidc_provider" {
 }
 
 variable "availability_zone" {
-  description = "Single AZ for the instance and its data volume (eu-central-1c had the lowest t4g spot prices)"
+  description = "Single AZ for the instance and its data volume (m7i-flex and c7i-flex spot capacity confirmed in 1b)"
   type        = string
-  default     = "eu-central-1c"
+  default     = "eu-central-1b"
 }
 
 variable "instance_types" {
-  description = "Spot instance types, in order of preference (Graviton: images are built for arm64)"
+  description = "Spot instance types. The account is on the AWS free plan, which only launches Free Tier eligible types: of those, m7i-flex.large (8 GB) and c7i-flex.large (4 GB) have the memory the API needs. All must match var.architecture."
   type        = list(string)
-  default     = ["t4g.medium"]
+  default     = ["m7i-flex.large", "c7i-flex.large"]
+}
+
+variable "architecture" {
+  description = "CPU architecture of the instance types and images: x86_64 or arm64 (the deploy workflow builds linux/amd64)"
+  type        = string
+  default     = "x86_64"
+  validation {
+    condition     = contains(["x86_64", "arm64"], var.architecture)
+    error_message = "architecture must be x86_64 or arm64."
+  }
 }
 
 variable "initial_desired_capacity" {
@@ -71,5 +81,5 @@ variable "alert_email" {
 variable "monthly_budget_usd" {
   description = "Monthly budget in USD, before credits (alerts at 80% actual and 100% forecast)"
   type        = number
-  default     = 15
+  default     = 50
 }

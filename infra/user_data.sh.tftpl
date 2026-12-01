@@ -1,5 +1,5 @@
 #!/bin/bash
-# First boot of each instance the auto scaling group launches (Amazon Linux 2023, arm64):
+# First boot of each instance the auto scaling group launches (Amazon Linux 2023):
 # Elastic IP, swap, Docker + Compose, data volume, then the release in service (if any).
 # Log: /var/log/ipcc-bootstrap.log
 set -euxo pipefail
@@ -16,7 +16,7 @@ for _ in $(seq 1 30); do
   sleep 10
 done
 
-# 2 GB swap: headroom for the 4 GB instance
+# 2 GB swap: headroom (the c7i-flex fallback has 4 GB)
 if [ ! -f /swapfile ]; then
   fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile
 fi
@@ -27,10 +27,10 @@ grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fst
 dnf install -y docker
 mkdir -p /usr/local/lib/docker/cli-plugins
 cd /tmp
-curl -fsSLO https://github.com/docker/compose/releases/download/${compose_version}/docker-compose-linux-aarch64
-curl -fsSLO https://github.com/docker/compose/releases/download/${compose_version}/docker-compose-linux-aarch64.sha256
-sha256sum -c docker-compose-linux-aarch64.sha256
-install -m 755 docker-compose-linux-aarch64 /usr/local/lib/docker/cli-plugins/docker-compose
+curl -fsSLO https://github.com/docker/compose/releases/download/${compose_version}/docker-compose-linux-${compose_arch}
+curl -fsSLO https://github.com/docker/compose/releases/download/${compose_version}/docker-compose-linux-${compose_arch}.sha256
+sha256sum -c docker-compose-linux-${compose_arch}.sha256
+install -m 755 docker-compose-linux-${compose_arch} /usr/local/lib/docker/cli-plugins/docker-compose
 systemctl enable --now docker
 
 # Data volume: wait until the previous instance has released it, attach, format only if blank, mount

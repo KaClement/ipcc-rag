@@ -1,4 +1,4 @@
-# One Graviton spot instance, kept alive by an auto scaling group of 1: when AWS reclaims the spot
+# One spot instance, kept alive by an auto scaling group of 1: when AWS reclaims the spot
 # capacity, the group launches a replacement, which (user_data) reattaches the data volume and the
 # Elastic IP and redeploys the release in service. Everything stateful is on the data volume.
 resource "aws_security_group" "app" {
@@ -40,7 +40,7 @@ resource "aws_eip" "app" {
 
 resource "aws_launch_template" "app" {
   name_prefix            = "${var.project}-"
-  image_id               = data.aws_ssm_parameter.al2023_arm64.insecure_value
+  image_id               = data.aws_ssm_parameter.al2023.insecure_value
   update_default_version = true
 
   iam_instance_profile {
@@ -77,6 +77,7 @@ resource "aws_launch_template" "app" {
     data_volume_id    = aws_ebs_volume.data.id
     eip_allocation_id = aws_eip.app.allocation_id
     compose_version   = var.compose_version
+    compose_arch      = var.architecture == "arm64" ? "aarch64" : "x86_64"
   }))
 
   tag_specifications {

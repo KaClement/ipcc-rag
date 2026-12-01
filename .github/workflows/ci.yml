@@ -80,7 +80,7 @@ jobs:
   images:
     needs: [backend, frontend]
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04-arm             # same architecture as the Graviton host
+    runs-on: ubuntu-latest                # x86_64, same architecture as the host
     strategy:
       matrix:
         service: [backend, frontend]
@@ -94,8 +94,8 @@ jobs:
           build-args: BAKE_MODEL=0
           tags: ipcc-${{ matrix.service }}:ci
           load: true
-          cache-from: type=gha,scope=${{ matrix.service }}-ci-arm64
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-ci-arm64
+          cache-from: type=gha,scope=${{ matrix.service }}-ci
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-ci
       - name: Image vulnerabilities (fail on fixable HIGH/CRITICAL)
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" image \

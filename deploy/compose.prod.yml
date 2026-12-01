@@ -1,4 +1,4 @@
-# Production stack on the EC2 host (t4g.medium, 4 GB), started by deploy.sh with --env-file .env:
+# Production stack on the EC2 host (m7i-flex.large 8 GB, or the c7i-flex.large 4 GB fallback), started by deploy.sh with --env-file .env:
 # REGISTRY, IMAGE_TAG and the secrets from SSM Parameter Store. State lives on the data volume (/data).
 # Only the web app is published (port 80); nginx proxies /api to the backend on the internal network.
 name: ipcc

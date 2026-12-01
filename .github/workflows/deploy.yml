@@ -1,4 +1,4 @@
-# On merge to main: tests (ci.yml) -> arm64 images built once, scanned, pushed to ECR -> rolled out on the
+# On merge to main: tests (ci.yml) -> x86_64 images built once, scanned, pushed to ECR -> rolled out on the
 # EC2 host through SSM Run Command (deploy/deploy.sh, which rolls back if the release is not healthy).
 # Repository variables, from `terraform output github_variables`: AWS_REGION, AWS_DEPLOY_ROLE_ARN, AWS_BUCKET.
 # Until they exist, the workflow stops after the tests.
@@ -31,7 +31,7 @@ jobs:
   images:
     needs: ci
     if: vars.AWS_DEPLOY_ROLE_ARN != ''
-    runs-on: ubuntu-24.04-arm           # native arm64 build for the Graviton host
+    runs-on: ubuntu-latest              # x86_64, like the host (m7i-flex / c7i-flex)
     environment: production             # the deploy role only trusts this environment
     strategy:
       matrix:
@@ -49,13 +49,13 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.service }}
-          platforms: linux/arm64
+          platforms: linux/amd64
           load: true                    # scanned below, then pushed as is
           pull: true
           no-cache: ${{ inputs.no_cache || false }}
           tags: ${{ steps.ecr.outputs.registry }}/ipcc-rag-${{ matrix.service }}:${{ env.IMAGE_TAG }}
-          cache-from: type=gha,scope=${{ matrix.service }}-arm64
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-arm64
+          cache-from: type=gha,scope=${{ matrix.service }}-amd64
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-amd64
       - name: Image vulnerabilities (fail on fixable HIGH/CRITICAL)
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" image \
