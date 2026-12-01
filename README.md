@@ -150,17 +150,66 @@ The report PDFs were converted with Docling, rebuilt into a navigable structure,
 
 ## Evaluation
 
-Measured on the Synthesis Report (`evaluation/`):
+Both evaluations use the Synthesis Report (SYR) and a gold dataset: questions whose answer is in a known
+passage.
 
-| | |
-|---|---|
-| Retrieval, e5-large | mean reciprocal rank (MRR@10) 0.596, recall@10 0.833; keyword search (BM25): MRR@10 0.524 |
-| Agent, 24 questions | faithfulness 0.974, relevancy 0.990, completeness 0.979, 100% of answers cited |
-| Cost and latency | about $0.09 and 17 s per question |
+### Gold dataset
 
-The agent scores were measured with Claude Opus 5.5 as the agent and Claude Haiku as the judge, using the
-Retrieval-Augmented Generation Assessment (RAGAS) metrics. Production runs Claude Haiku 4.5 on Amazon Bedrock,
-which costs much less per question.
+Claude Haiku wrote questions from 45 passages sampled across the Synthesis Report (30 text, 10 figure and 5
+table passages), and each question was checked by hand. Every passage has two questions:
+
+- **keyword:** uses the report's own wording;
+- **paraphrase:** the same question in everyday words, the hard case for search.
+
+| Type | Question | Gold passage (start) |
+|---|---|---|
+| keyword | What abatement options can decarbonize cement process emissions and light manufacturing according to IPCC AR6 industry mitigation? | "There are several options to reduce industrial emissions that differ by type of industry…" |
+| paraphrase | How could factories that make everyday goods and the companies that make concrete cut their climate-warming pollution? | same passage |
+
+- **Retrieval set:** 90 questions with their gold passage:
+  [`evaluation/datasets/retrieval_questions.csv`](evaluation/datasets/retrieval_questions.csv).
+- **Agent set:** 24 questions with a reference answer: 8 keyword, 10 paraphrase, and 6 **exact** questions
+  asking for a definition, a number or an acronym:
+  [`evaluation/datasets/agent_questions.csv`](evaluation/datasets/agent_questions.csv).
+
+### Choosing the embedding model
+
+Each method ranked all 18,723 chunks for the 90 retrieval questions
+([`notebooks/retrieval_eval.ipynb`](notebooks/retrieval_eval.ipynb)). Metrics:
+
+- **Recall@k:** is the gold passage in the top k results?
+- **Mean reciprocal rank (MRR@10):** the average of 1 / rank of the gold passage, counting 0 when it is not in
+  the top 10.
+
+| Method | Recall@1 | Recall@5 | Recall@10 | MRR@10 |
+|---|---|---|---|---|
+| **e5-large (chosen)** | **0.489** | **0.756** | **0.833** | **0.596** |
+| bge-base-en | 0.478 | 0.722 | 0.833 | 0.566 |
+| Hybrid: keyword search + e5-large (reciprocal rank fusion) | 0.444 | 0.744 | 0.789 | 0.559 |
+| e5-base | 0.411 | 0.689 | 0.744 | 0.524 |
+| Keyword search (Best Matching 25, BM25) | 0.456 | 0.589 | 0.667 | 0.524 |
+
+e5-large finds the gold passage in the top 10 for 83% of questions, against 67% for keyword search. Combining
+the two did not help, so the app uses e5-large alone.
+
+### Agent answers (RAGAS)
+
+The agent answered the 24 agent questions with its tools. Claude Haiku then scored each answer with
+Retrieval-Augmented Generation Assessment (RAGAS) metrics ([`evaluation/eval_agent.py`](evaluation/eval_agent.py)):
+
+- **faithfulness:** share of the answer's claims supported by what the tools returned (no hallucination);
+- **relevancy:** does the answer address the question;
+- **completeness:** does it contain the key information of the reference answer.
+
+| Question type | Faithfulness | Relevancy | Completeness |
+|---|---|---|---|
+| keyword (8) | 0.941 | 1.000 | 1.000 |
+| paraphrase (10) | 0.989 | 1.000 | 1.000 |
+| exact (6) | 0.992 | 0.958 | 0.917 |
+| **All (24)** | **0.974** | **0.990** | **0.979** |
+
+All 24 answers cited their sources. On average an answer took 3.5 tool calls and 17 s. This run used Claude
+Opus 5.5 as the agent; the deployed app runs Claude Haiku 4.5 on Amazon Bedrock.
 
 ## Safety and privacy
 
@@ -247,9 +296,10 @@ Interactive documentation at `/docs` when running locally.
 | 4. Model call | the full Claude request | one Claude call |
 
 Every key includes a hash of the loaded corpus, so reloading the reports invalidates the cache. If Redis is
-down, the API keeps working uncached. The key-term rule comes from `evaluation/semantic_threshold.py`: by
-similarity alone, "sea level rise by 2100 under SSP1-2.6" and "…under SSP5-8.5" score 0.968, although these
-two Shared Socioeconomic Pathways (SSP) scenarios give very different answers.
+down, the API keeps working uncached. The 0.96 threshold and the key-term rule were calibrated with
+`evaluation/semantic_threshold.py`: by similarity alone, "sea level rise by 2100 under SSP1-2.6" and
+"…under SSP5-8.5" score 0.968, although these two Shared Socioeconomic Pathways (SSP) scenarios give very
+different answers.
 
 ## Repository layout
 
@@ -271,3 +321,8 @@ docs/           screenshot
 The reports are © IPCC and are used here for question answering with citations back to the original pages:
 [ipcc.ch/assessment-report/ar6](https://www.ipcc.ch/assessment-report/ar6/). The PDFs and generated artefacts
 are not stored in this repository.
+
+## License
+
+The code is released under the [MIT License](LICENSE). The IPCC reports and figures are not covered by it and
+remain © IPCC.
