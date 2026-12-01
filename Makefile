@@ -4,7 +4,7 @@ PY ?= .venv/bin/python
 .PHONY: db api web test lint stack backup pipeline
 
 db:          ## start Postgres + pgvector (port 5433)
-	docker compose up -d --wait ipcc-pg
+	docker compose up -d --wait ipcc-pg ipcc-redis
 
 api: db      ## API with auto-reload on :8000
 	cd backend && ../$(PY) -m uvicorn app.main:app --reload --port 8000

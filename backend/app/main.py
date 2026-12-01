@@ -8,6 +8,7 @@ POST /api/ask                         agent answer with citations (Claude + tool
 GET  /api/figures/{figure_id}         figure metadata and annotation
 GET  /api/figures/{figure_id}/image/{i}   figure image (local files now, S3 later)
 GET  /api/sections/{section_id}       section text and sub-sections
+GET  /api/cache/stats                 hit/miss counters of the four cache layers
 """
 from contextlib import asynccontextmanager
 
@@ -16,8 +17,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from ipcc_rag import db
-from ipcc_rag.agent import IPCCAgent
-from ipcc_rag.retrieval import Embedder
+from ipcc_rag.agent import IPCCAgent, search_chunks
+from ipcc_rag.cache import Cache
+from ipcc_rag.retrieval import DENSE_MODELS, Embedder
 
 from .config import settings
 from .schemas import AskRequest, AskResponse, Figure, Passage, SearchRequest, SearchResponse
@@ -28,9 +30,13 @@ state: dict = {}
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     if settings.load_models:
+        with db.connect(settings.database_url) as conn:
+            version = db.corpus_version(conn)
         embedder = Embedder(settings.embed_model, threads=settings.threads)
-        state["embedder"] = embedder
-        state["agent"] = IPCCAgent(model=settings.agent_model, effort=settings.agent_effort, embedder=embedder)
+        cache = Cache.from_url(settings.redis_url, version, ttl_days=settings.cache_ttl_days,
+                               semantic_threshold=settings.semantic_threshold, dim=DENSE_MODELS[settings.embed_model]["dim"])
+        state.update(embedder=embedder, cache=cache)
+        state["agent"] = IPCCAgent(model=settings.agent_model, effort=settings.agent_effort, embedder=embedder, cache=cache)
     yield
     state.clear()
 
@@ -60,6 +66,10 @@ def get_agent() -> IPCCAgent:
     return state["agent"]
 
 
+def get_cache() -> Cache | None:
+    return state.get("cache")
+
+
 def _passage(row, score=None) -> Passage:
     return Passage(**{k: row.get(k) for k in Passage.model_fields if k != "score"}, score=score)
 
@@ -70,24 +80,30 @@ def health(conn=Depends(get_conn)):
     with conn.cursor() as cur:
         cur.execute("SELECT count(*) AS n FROM chunks")
         n = cur.fetchone()["n"]
-    return {"status": "ok", "chunks": n, "models_loaded": "embedder" in state}
+    return {"status": "ok", "chunks": n, "models_loaded": "embedder" in state, "cache": state.get("cache") is not None}
 
 
 @app.post("/api/search", response_model=SearchResponse)
-def search(req: SearchRequest, conn=Depends(get_conn), embedder: Embedder = Depends(get_embedder)):
-    qvec = embedder.queries([req.query])[0]
-    hits = db.search_dense(conn, qvec, k=req.k, reports=req.reports, kinds=[req.kind] if req.kind else None)
-    scores = {h["chunk_id"]: float(h["score"]) for h in hits}
+def search(req: SearchRequest, conn=Depends(get_conn), embedder: Embedder = Depends(get_embedder),
+           cache: Cache | None = Depends(get_cache)):
+    hits = search_chunks(conn, embedder, req.query, req.reports, [req.kind] if req.kind else None, req.k, cache)
+    scores = {h["chunk_id"]: h["score"] for h in hits}
     rows = db.fetch_chunks(conn, list(scores))
     return SearchResponse(passages=[_passage(r, scores[r["chunk_id"]]) for r in rows])
 
 
 @app.post("/api/ask", response_model=AskResponse)
 def ask(req: AskRequest, conn=Depends(get_conn), agent: IPCCAgent = Depends(get_agent)):
-    res = agent.ask(req.question, conn=conn)
+    res = agent.ask(req.question, conn=conn, use_cache=not req.no_cache)
     seen = list(dict.fromkeys(res.chunk_ids))                    # unique, in retrieval order
     sources = [_passage(r) for r in db.fetch_chunks(conn, seen)]
-    return AskResponse(answer=res.answer, sources=sources, tool_calls=res.tool_calls, usage=res.usage)
+    return AskResponse(answer=res.answer, sources=sources, tool_calls=res.tool_calls, usage=res.usage,
+                       cache=res.cache, cached_question=res.cached_question, similarity=res.similarity)
+
+
+@app.get("/api/cache/stats")
+def cache_stats(cache: Cache | None = Depends(get_cache)):
+    return cache.stats() if cache else {"enabled": False}
 
 
 @app.get("/api/figures/{figure_id}", response_model=Figure)

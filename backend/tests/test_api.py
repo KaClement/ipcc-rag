@@ -36,7 +36,7 @@ class FakeEmbedder:
 
 
 class FakeAgent:
-    def ask(self, question, conn=None):
+    def ask(self, question, conn=None, use_cache=True):
         return Result(answer="About 1.1°C [WGI, SPM A.1, p. 4].", chunk_ids=["c1", "c1"],
                       tool_calls=[{"tool": "search", "args": {"query": question}}], usage={"turns": 2})
 

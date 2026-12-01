@@ -1,5 +1,5 @@
 # Local stack. Development credentials only (not secret).
-#   docker compose up -d ipcc-pg                 # database only (pipeline, notebooks, uvicorn --reload)
+#   docker compose up -d ipcc-pg ipcc-redis      # database + cache (pipeline, notebooks, uvicorn --reload)
 #   docker compose --profile app up -d --build   # + API on :8000 and web app on :8080
 services:
   ipcc-pg:
@@ -20,11 +20,25 @@ services:
       interval: 5s
       retries: 10
 
+  ipcc-redis:
+    image: redis:8                     # Redis 8 includes vector search (FT.*), used by the semantic cache
+    container_name: ipcc-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - ipcc_redisdata:/data
+    command: ["redis-server", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru", "--save", "300", "10"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
   backend:
     profiles: ["app"]
     build: ./backend
     environment:
       IPCC_DATABASE_URL: postgresql://ipcc:ipcc@ipcc-pg:5432/ipcc
+      IPCC_REDIS_URL: redis://ipcc-redis:6379/0
       IPCC_CORS_ORIGINS: http://localhost:8080,http://localhost:5173
       IPCC_THREADS: "4"
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in .env}
@@ -35,6 +49,8 @@ services:
     depends_on:
       ipcc-pg:
         condition: service_healthy
+      ipcc-redis:
+        condition: service_healthy
 
   frontend:
     profiles: ["app"]
@@ -44,5 +60,6 @@ services:
     depends_on: [backend]
 
 volumes:
+  ipcc_redisdata:
   ipcc_pgdata:
     name: ipcc_rag_ipcc_pgdata        # the existing volume holding the loaded corpus

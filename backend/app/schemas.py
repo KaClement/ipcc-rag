@@ -33,6 +33,7 @@ class SearchResponse(BaseModel):
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=2, max_length=2000)
+    no_cache: bool = False                     # skip all four cache layers
 
 
 class AskResponse(BaseModel):
@@ -40,6 +41,9 @@ class AskResponse(BaseModel):
     sources: list[Passage]
     tool_calls: list[dict]
     usage: dict
+    cache: Literal["exact", "semantic"] | None = None
+    cached_question: str | None = None         # for a semantic hit: the past question that was answered
+    similarity: float | None = None
 
 
 class Figure(BaseModel):

@@ -18,6 +18,14 @@ def connect(url=None, **kw):
                            autocommit=True, **kw)
 
 
+def corpus_version(conn) -> str:
+    """Short hash of the loaded documents: changes whenever a unit is (re)loaded. Used in every cache key."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT left(md5(coalesce(string_agg(doc_id || ':' || coalesce(processed_at::text, ''), ','"
+                    " ORDER BY doc_id), '')), 12) AS v FROM documents")
+        return cur.fetchone()["v"]
+
+
 def vec_literal(v):
     return "[" + ",".join(f"{float(x):.6f}" for x in v) + "]"
 

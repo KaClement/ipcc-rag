@@ -4,6 +4,7 @@ uvicorn[standard]>=0.30
 anthropic>=2.14
 pydantic>=2.14
 psycopg[binary]>=3.3
+redis>=5.2
 numpy>=2.5
 # query embeddings (e5-large on CPU; the Dockerfile installs the CPU-only torch wheel)
 transformers>=5.24

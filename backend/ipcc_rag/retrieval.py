@@ -9,7 +9,6 @@ from pathlib import Path
 
 import numpy as np
 
-
 DENSE_MODELS = {
     "e5-base": dict(name="intfloat/multilingual-e5-base", pooling="mean", q="query: ", d="passage: ", dim=768),
     "e5-large": dict(name="intfloat/multilingual-e5-large", pooling="mean", q="query: ", d="passage: ", dim=1024),
@@ -42,7 +41,7 @@ class Embedder:
             self._cache = {}
             if self.cache_path and self.cache_path.exists():
                 z = np.load(self.cache_path)
-                self._cache = dict(zip(z["keys"], z["vecs"]))
+                self._cache = dict(zip(z["keys"], z["vecs"], strict=True))
         return self._cache
 
     def _key(self, text):
@@ -80,7 +79,7 @@ class Embedder:
         missing = [i for i, k in enumerate(keys) if k not in self.cache]
         if missing:
             vecs = self._encode([texts[i] for i in missing])
-            for i, v in zip(missing, vecs):
+            for i, v in zip(missing, vecs, strict=True):
                 self.cache[keys[i]] = v
             if save and self.cache_path:
                 self.cache_path.parent.mkdir(parents=True, exist_ok=True)

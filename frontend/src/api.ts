@@ -19,6 +19,9 @@ export interface AskResponse {
   sources: Passage[];
   tool_calls: { tool: string; args: Record<string, unknown> }[];
   usage: Record<string, number>;
+  cache: "exact" | "semantic" | null;
+  cached_question: string | null;
+  similarity: number | null;
 }
 
 const BASE = import.meta.env.VITE_API_URL ?? "";
@@ -33,7 +36,8 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return r.json() as Promise<T>;
 }
 
-export const ask = (question: string) => post<AskResponse>("/api/ask", { question });
+export const ask = (question: string, noCache = false) =>
+  post<AskResponse>("/api/ask", { question, no_cache: noCache });
 
 export const search = (query: string, reports: Report[], k = 10) =>
   post<{ passages: Passage[] }>("/api/search", { query, reports: reports.length ? reports : null, k });

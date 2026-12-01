@@ -41,7 +41,7 @@ cp .env.example .env                          # add ANTHROPIC_API_KEY
 python -m venv .venv && .venv/bin/pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
 cd frontend && npm install && cd ..
 
-make db                                       # Postgres + pgvector on :5433
+make db                                       # Postgres + pgvector on :5433, Redis on :6379
 scripts/restore_db.sh output/backups/<file>.dump   # or run the pipeline (hours on CPU)
 make api                                      # http://localhost:8000/docs
 make web                                      # http://localhost:5173
@@ -59,6 +59,22 @@ Or everything in containers: `make stack`, then http://localhost:8080.
 | GET | `/api/figures/{id}` | figure metadata and annotation |
 | GET | `/api/figures/{id}/image/{i}` | figure image |
 | GET | `/api/sections/{id}` | section text |
+| GET | `/api/cache/stats` | hit/miss counters per cache layer |
+
+## Caching (Redis 8)
+
+| layer | key | skips |
+|---|---|---|
+| L1 exact | normalised question + agent model | the whole agent run |
+| L2 semantic | question embedding, cosine ≥ 0.96 **and** same key terms (numbers, years, °C, SSP codes, report names) | the whole agent run |
+| L3 retrieval | search query + filters + k + embedding model | query embedding + pgvector search |
+| L4 LLM | full Claude request (model, prompt, tools, messages so far) | one Claude call |
+
+Every key includes the corpus version (hash of the loaded documents), so reloading the reports invalidates
+everything; entries expire after 30 days. Redis down → the API runs uncached. `{"no_cache": true}` on
+`/api/ask` bypasses all layers. The 0.96 threshold and the key-term guard come from
+`evaluation/semantic_threshold.py`: with similarity alone, "sea level rise by 2100 under SSP1-2.6" and
+"…under SSP5-8.5" score 0.968.
 
 ## Pipeline
 

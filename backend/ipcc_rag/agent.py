@@ -6,6 +6,10 @@
 
 Tools: search, get_section, get_figure, get_table, follow_ref, run_sql.
 Every tool output is recorded in `contexts`, so answers can be checked for faithfulness.
+
+Caching (ipcc_rag.cache, optional): ask() checks L1 exact then L2 semantic before running; the search tool
+goes through L3 retrieval; every Claude call goes through L4. The loop below is a plain Messages API tool
+loop (instead of the SDK tool runner) so that each Claude request can be looked up before it is sent.
 """
 import json
 import os
@@ -13,8 +17,10 @@ from dataclasses import dataclass, field
 
 import anthropic
 from anthropic import beta_tool
+from anthropic.types.beta import BetaMessage
 
 from . import db
+from .cache import Cache
 from .retrieval import Embedder
 
 MODEL = "claude-opus-5-5"
@@ -41,6 +47,21 @@ class Result:
     chunk_ids: list = field(default_factory=list)      # chunks returned by search
     tool_calls: list = field(default_factory=list)
     usage: dict = field(default_factory=dict)
+    cache: str | None = None                            # "exact" | "semantic" when served from L1 / L2
+    cached_question: str | None = None                  # the past question whose answer was reused
+    similarity: float | None = None                     # L2 cosine similarity
+
+
+def search_chunks(conn, embedder: Embedder, query, reports=None, kinds=None, k=8, cache: Cache | None = None):
+    """Dense search through the L3 retrieval cache: [{"chunk_id", "score"}] in rank order."""
+    if cache and (hits := cache.get_retrieval(embedder.key, query, reports, kinds, k)) is not None:
+        return hits
+    qvec = embedder.queries([query])[0]
+    hits = [{"chunk_id": r["chunk_id"], "score": float(r["score"])}
+            for r in db.search_dense(conn, qvec, k=k, reports=reports, kinds=kinds)]
+    if cache:
+        cache.put_retrieval(embedder.key, query, reports, kinds, k, hits)
+    return hits
 
 
 def _short(row, n=1500):
@@ -51,8 +72,9 @@ class IPCCAgent:
     """One instance per process. Scripts use its own connection; the API passes one connection per request."""
 
     def __init__(self, model=MODEL, embed_model="e5-large", cache_dir=None, effort="medium",
-                 embedder: Embedder | None = None, conn=None):
+                 embedder: Embedder | None = None, conn=None, cache: Cache | None = None):
         self.client = anthropic.Anthropic()
+        self.cache = cache
         self._conn = conn
         threads = int(os.environ.get("IPCC_THREADS", 4))
         self.embedder = embedder or Embedder(embed_model, cache_dir, threads=threads)
@@ -64,7 +86,7 @@ class IPCCAgent:
             self._conn = db.connect()
         return self._conn
 
-    def _tools(self, trace: Result, conn):
+    def _tools(self, trace: Result, conn, cache: Cache | None):
         embedder = self.embedder
 
         def record(name, args, out):
@@ -84,9 +106,8 @@ class IPCCAgent:
                 kind: restrict to "text", "figure" or "table" passages.
                 k: number of passages to return (max 15).
             """
-            qvec = embedder.queries([query])[0]
-            filters = {"reports": reports or None, "kinds": [kind] if kind else None}
-            ids = [r["chunk_id"] for r in db.search_dense(conn, qvec, k=min(k, 15), **filters)]
+            hits = search_chunks(conn, embedder, query, reports or None, [kind] if kind else None, min(k, 15), cache)
+            ids = [h["chunk_id"] for h in hits]
             rows = db.fetch_chunks(conn, ids)
             trace.chunk_ids += ids
             out = [_short({"chunk_id": r["chunk_id"], "report": r["report"], "where": r["context"],
@@ -159,27 +180,72 @@ class IPCCAgent:
 
         return [search, get_section, get_figure, get_table, follow_ref, run_sql]
 
-    def ask(self, question, max_iterations=10, conn=None):
+    def ask(self, question, max_iterations=10, conn=None, use_cache=True):
+        cache = self.cache if use_cache else None
+        qvec = None
+        if cache:
+            if (hit := cache.get_answer(question, self.model)) is not None:
+                return self._from_cache(hit, "exact")
+            qvec = self.embedder.queries([question])[0]
+            if (hit := cache.get_similar_answer(question, qvec, self.model)) is not None:
+                return self._from_cache(hit, "semantic")
+
+        trace = self._run(question, max_iterations, conn or self.conn, cache)
+        if cache and trace.answer and not trace.answer.startswith("[declined"):
+            cache.put_answer(question, self.model, {"answer": trace.answer, "chunk_ids": trace.chunk_ids,
+                                                    "tool_calls": trace.tool_calls, "usage": trace.usage}, qvec)
+        return trace
+
+    @staticmethod
+    def _from_cache(hit, layer):
+        return Result(answer=hit["answer"], chunk_ids=hit.get("chunk_ids", []), tool_calls=hit.get("tool_calls", []),
+                      usage={}, cache=layer, cached_question=hit.get("question"), similarity=hit.get("similarity"))
+
+    def _create(self, params, cache: Cache | None, usage):
+        """One Claude call through the L4 cache."""
+        if cache and (hit := cache.get_llm(params)) is not None:
+            usage["llm_cache_hits"] += 1
+            return BetaMessage.model_validate(hit)
+        message = self.client.beta.messages.create(**params)
+        if cache and message.stop_reason in ("end_turn", "tool_use"):
+            cache.put_llm(params, message.model_dump(mode="json"))
+        u = message.usage
+        usage["input"] += u.input_tokens
+        usage["output"] += u.output_tokens
+        usage["cache_read"] += u.cache_read_input_tokens or 0
+        usage["cache_write"] += u.cache_creation_input_tokens or 0
+        return message
+
+    def _run(self, question, max_iterations, conn, cache: Cache | None):
         trace = Result(answer="")
+        tools = self._tools(trace, conn, cache)
+        by_name = {t.name: t for t in tools}
         extra = {} if "haiku" in self.model else {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
-        runner = self.client.beta.messages.tool_runner(
-            model=self.model, max_tokens=16000, system=SYSTEM, tools=self._tools(trace, conn or self.conn),
-            messages=[{"role": "user", "content": question}], max_iterations=max_iterations,
-            output_config={"effort": self.effort}, cache_control={"type": "ephemeral"}, **extra,
-        )
-        usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "turns": 0}
-        final = None
-        for message in runner:
-            final = message
-            u = message.usage
-            usage["input"] += u.input_tokens
-            usage["output"] += u.output_tokens
-            usage["cache_read"] += u.cache_read_input_tokens or 0
-            usage["cache_write"] += u.cache_creation_input_tokens or 0
+        base = dict(model=self.model, max_tokens=16000, system=SYSTEM, tools=[t.to_dict() for t in tools],
+                    output_config={"effort": self.effort}, cache_control={"type": "ephemeral"}, **extra)
+        messages = [{"role": "user", "content": question}]
+        usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "turns": 0, "llm_cache_hits": 0}
+        message = None
+        for _ in range(max_iterations):
+            message = self._create({**base, "messages": messages}, cache, usage)
             usage["turns"] += 1
-        if final is not None and final.stop_reason == "refusal":
+            messages.append({"role": "assistant",
+                             "content": [b.model_dump(mode="json", exclude_none=True) for b in message.content]})
+            if message.stop_reason != "tool_use":
+                break
+            results = []
+            for block in message.content:
+                if block.type != "tool_use":
+                    continue
+                try:
+                    out, err = by_name[block.name].call(block.input), False
+                except Exception as e:                       # the model sees the error and can retry
+                    out, err = f"Error: {type(e).__name__}: {e}", True
+                results.append({"type": "tool_result", "tool_use_id": block.id, "content": out, "is_error": err})
+            messages.append({"role": "user", "content": results})
+        if message is not None and message.stop_reason == "refusal":
             trace.answer = "[declined by the model]"
         else:
-            trace.answer = "\n".join(b.text for b in (final.content if final else []) if b.type == "text")
+            trace.answer = "\n".join(b.text for b in (message.content if message else []) if b.type == "text")
         trace.usage = usage
         return trace
