@@ -39,7 +39,8 @@ async def lifespan(_: FastAPI):
                                semantic_threshold=settings.semantic_threshold, dim=DENSE_MODELS[settings.embed_model]["dim"])
         state.update(embedder=embedder, cache=cache)
         state["agent"] = IPCCAgent(model=settings.agent_model, effort=settings.agent_effort, embedder=embedder, cache=cache,
-                                   agent_db_url=settings.agent_database_url, topic_check=settings.topic_check, provider=settings.llm_provider)
+                                   agent_db_url=settings.agent_database_url, topic_check=settings.topic_check,
+                                   provider=settings.llm_provider)
     yield
     state.clear()
 
