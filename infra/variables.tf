@@ -82,6 +82,12 @@ variable "compose_version" {
   default     = "v5.8.1"
 }
 
+variable "site_address" {
+  description = "Hostname of the app for HTTPS, e.g. \"ipcc.example.dev\" (its DNS A record must point to the Elastic IP); \":80\" = plain HTTP, no domain"
+  type        = string
+  default     = ":80"
+}
+
 variable "alert_email" {
   description = "Email for the monthly budget alerts (empty: no budget)"
   type        = string

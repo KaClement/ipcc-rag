@@ -45,15 +45,24 @@ if ! compose exec -T ipcc-pg psql -U ipcc -d ipcc -tAc "SELECT to_regclass('publ
 fi
 aws s3 sync --only-show-errors "s3://$BUCKET/seed/figures/" /data/figures/
 
+mkdir -p /data/caddy
+# End-to-end check through Caddy: plain HTTP on the IP, or HTTPS (certificate included) with a domain
+SITE=$(sed -n 's/^SITE_ADDRESS=//p' .env)
+health() {
+  case "${SITE:-:80}" in
+    :*) curl -fsS --retry 10 --retry-delay 3 --retry-all-errors http://localhost/health >/dev/null ;;
+    *)  curl -fsS --retry 20 --retry-delay 3 --retry-all-errors --resolve "$SITE:443:127.0.0.1" "https://$SITE/health" >/dev/null ;;
+  esac
+}
+
 PREVIOUS=$(cat .current_tag 2>/dev/null || true)
 # The backend image has a healthcheck; loading the embedding model takes about a minute.
-if ! compose up -d --wait --wait-timeout 300 backend frontend ||
-   ! curl -fsS --retry 10 --retry-delay 3 --retry-all-errors http://localhost/health >/dev/null; then
+if ! compose up -d --wait --wait-timeout 300 backend frontend caddy || ! health; then
   echo "release $TAG is not healthy" >&2
   compose logs --tail 50 backend >&2 || true
   if [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "$TAG" ]; then
     sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$PREVIOUS/" .env
-    compose up -d --wait --wait-timeout 300 backend frontend || true
+    compose up -d --wait --wait-timeout 300 backend frontend caddy || true
     echo "rolled back to $PREVIOUS" >&2
   fi
   exit 1

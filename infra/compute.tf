@@ -7,12 +7,13 @@ resource "aws_security_group" "app" {
   vpc_id      = data.aws_vpc.default.id
 }
 
-resource "aws_vpc_security_group_ingress_rule" "http" {
+resource "aws_vpc_security_group_ingress_rule" "web" {
+  for_each          = { http = ["tcp", 80], https = ["tcp", 443], http3 = ["udp", 443] }
   security_group_id = aws_security_group.app.id
   cidr_ipv4         = "0.0.0.0/0"
-  ip_protocol       = "tcp"
-  from_port         = 80
-  to_port           = 80
+  ip_protocol       = each.value[0]
+  from_port         = each.value[1]
+  to_port           = each.value[1]
 }
 
 resource "aws_vpc_security_group_egress_rule" "all" {
@@ -131,4 +132,10 @@ resource "aws_autoscaling_group" "app" {
   }
   # the first boot needs the instance permissions (volume, address, secrets)
   depends_on = [aws_iam_role_policy.instance, aws_iam_role_policy_attachment.instance]
+}
+
+# The port-80 rule became web["http"] (443 added): a rename in state, not a delete + create
+moved {
+  from = aws_vpc_security_group_ingress_rule.http
+  to   = aws_vpc_security_group_ingress_rule.web["http"]
 }

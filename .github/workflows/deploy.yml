@@ -80,6 +80,7 @@ jobs:
         run: |
           aws s3 cp --only-show-errors deploy/compose.prod.yml "s3://$BUCKET/deploy/bundles/$IMAGE_TAG/compose.prod.yml"
           aws s3 cp --only-show-errors deploy/deploy.sh "s3://$BUCKET/deploy/bundles/$IMAGE_TAG/deploy.sh"
+          aws s3 cp --only-show-errors deploy/Caddyfile "s3://$BUCKET/deploy/bundles/$IMAGE_TAG/Caddyfile"
       - name: Roll out on the instance
         run: |
           INSTANCE=$(aws ec2 describe-instances \

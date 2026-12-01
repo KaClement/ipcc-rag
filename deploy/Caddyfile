@@ -1,0 +1,16 @@
+# Public entry point on the host: TLS termination, then the web app (nginx: static files + /api proxy).
+# SITE_ADDRESS (SSM /ipcc-rag/site_address, via .env):
+#   ":80"                  plain HTTP on the IP address (no domain yet)
+#   "ipcc.example.dev"     automatic HTTPS: Let's Encrypt certificate (stored on the data volume),
+#                          HTTP -> HTTPS redirect, HSTS
+# A second app on this host gets its own site block with its own hostname.
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+	header {
+		# ignored by browsers over plain HTTP; enforces HTTPS once a domain is set
+		Strict-Transport-Security "max-age=31536000"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		-Server
+	}
+	reverse_proxy frontend:8080
+}

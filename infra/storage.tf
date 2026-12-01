@@ -46,6 +46,13 @@ resource "aws_ssm_parameter" "secret" {
   value    = each.value.result
 }
 
+# Public hostname served by Caddy (":80" = plain HTTP on the IP, no domain yet). Not a secret.
+resource "aws_ssm_parameter" "site_address" {
+  name  = "${local.param_prefix}/site_address"
+  type  = "String"
+  value = var.site_address
+}
+
 resource "aws_ssm_parameter" "anthropic_api_key" {
   name  = "${local.param_prefix}/anthropic_api_key"
   type  = "SecureString"

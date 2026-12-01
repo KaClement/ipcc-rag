@@ -1,6 +1,8 @@
 # Production stack on the EC2 host (m7i-flex.large, 8 GB, shared with a second app later), started by deploy.sh with --env-file .env:
 # REGISTRY, IMAGE_TAG and the secrets from SSM Parameter Store. State lives on the data volume (/data).
-# Only the web app is published (port 80); nginx proxies /api to the backend on the internal network.
+# Only Caddy is published (80/443): TLS once SITE_ADDRESS is a hostname (see Caddyfile), then nginx
+# (frontend), which proxies /api to the backend on the internal network.
+# Hardening: no privilege escalation in any container; Linux capabilities dropped where none are needed.
 name: ipcc
 
 services:
@@ -19,6 +21,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U ipcc -d ipcc"]
       interval: 5s
       retries: 20
+    security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
   ipcc-redis:
@@ -31,6 +34,7 @@ services:
       test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?}", "--no-auth-warning", "ping"]
       interval: 5s
       retries: 20
+    security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
   backend:
@@ -47,11 +51,30 @@ services:
     depends_on:
       ipcc-pg: { condition: service_healthy }
       ipcc-redis: { condition: service_healthy }
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]                     # runs as uid 10001 on port 8000: needs no capability
     restart: unless-stopped
 
   frontend:
     image: ${REGISTRY:?}/ipcc-rag-frontend:${IMAGE_TAG:?}
-    ports:
-      - "80:8080"
     depends_on: [backend]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]                     # nginx-unprivileged: uid 101 on port 8080
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.11-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"                   # HTTP/3
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /data/caddy:/data               # certificates survive instance replacement (Let's Encrypt rate limits)
+    depends_on: [frontend]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]         # ports 80/443
     restart: unless-stopped
