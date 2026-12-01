@@ -44,6 +44,7 @@ if ! compose exec -T ipcc-pg psql -U ipcc -d ipcc -tAc "SELECT to_regclass('publ
   [ "$n" -gt 0 ] || { echo "restore failed: no chunks" >&2; exit 1; }
 fi
 aws s3 sync --only-show-errors "s3://$BUCKET/seed/figures/" /data/figures/
+chmod -R a+rX /data/figures            # the umask above makes them root-only; the API runs as a non-root user
 
 mkdir -p /data/caddy
 # End-to-end check through Caddy: plain HTTP on the IP, or HTTPS (certificate included) with a domain
