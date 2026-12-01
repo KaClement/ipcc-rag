@@ -19,10 +19,10 @@ umask 077
     while IFS=$'\t' read -r name value; do
       printf '%s=%s\n' "$(basename "$name" | tr '[:lower:]' '[:upper:]')" "$value"
     done
-  printf 'REGISTRY=%s\nIMAGE_TAG=%s\n' "$REGISTRY" "$TAG"
+  printf 'REGISTRY=%s\nIMAGE_TAG=%s\nAWS_REGION=%s\n' "$REGISTRY" "$TAG" "$REGION"
 } > .env.new
 mv .env.new .env
-if grep -q '^ANTHROPIC_API_KEY=set-me$' .env; then
+if grep -q '^LLM_PROVIDER=anthropic$' .env && grep -q '^ANTHROPIC_API_KEY=set-me$' .env; then
   echo "WARNING: the Anthropic API key is not set ($PARAM_PREFIX/anthropic_api_key); /api/ask will fail" >&2
 fi
 

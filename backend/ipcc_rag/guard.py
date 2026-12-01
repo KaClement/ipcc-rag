@@ -15,6 +15,8 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from . import llm
+
 # --- personal data -------------------------------------------------------------------------------------
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b")
@@ -71,8 +73,8 @@ TOPIC_SCHEMA = {
 
 
 def topic_params(question: str, model: str) -> dict:
-    return dict(model=model, max_tokens=1024, system=TOPIC_SYSTEM, output_config={
-                    "effort": "low", "format": {"type": "json_schema", "schema": TOPIC_SCHEMA}},
+    return dict(model=model, max_tokens=1024, system=TOPIC_SYSTEM, output_config=llm.output_config(
+                    model, "low", format={"type": "json_schema", "schema": TOPIC_SCHEMA}),
                 messages=[{"role": "user", "content": f"<message>\n{question}\n</message>"}])
 
 

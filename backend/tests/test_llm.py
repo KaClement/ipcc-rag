@@ -19,3 +19,10 @@ def test_make_client_per_provider(monkeypatch):
 def test_server_fallbacks_only_on_claude_api():
     assert llm.supports_server_fallbacks("anthropic")
     assert not llm.supports_server_fallbacks("bedrock")
+
+
+def test_effort_only_for_models_that_take_it():
+    assert llm.output_config("claude-haiku-5-5", "low") == {"effort": "low"}
+    haiku45 = "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
+    assert llm.output_config(haiku45, "low") == {}
+    assert llm.output_config(haiku45, "low", format={"type": "json_schema"}) == {"format": {"type": "json_schema"}}

@@ -44,7 +44,11 @@ eval "$(aws configure export-credentials --profile default --format env)"; expor
    terraform -chdir=infra apply -var initial_desired_capacity=0    # everything except a running instance
    ```
    If the account already has a GitHub OIDC provider, add `create_github_oidc_provider = false`.
-3. **Anthropic API key** (typed at a prompt, so it stays out of the shell history and the Terraform state)
+3. **Claude model.** Default: Claude Haiku 4.5 on Amazon Bedrock (`llm_provider` / `agent_model` in
+   `infra/variables.tf`), called with the instance role, so no key is needed. The account must have submitted
+   the Anthropic use-case form in the Bedrock console once. To use the Anthropic API instead, set
+   `llm_provider = "anthropic"` and `agent_model = "claude-haiku-5-5"` and store the key (typed at a prompt, so
+   it stays out of the shell history and the Terraform state):
    ```bash
    read -rs KEY && aws ssm put-parameter --region eu-central-1 --name /ipcc-rag/anthropic_api_key \
      --type SecureString --overwrite --value "$KEY"; unset KEY

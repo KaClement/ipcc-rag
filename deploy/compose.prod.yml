@@ -44,7 +44,10 @@ services:
       IPCC_AGENT_DATABASE_URL: postgresql://ipcc_agent:${AGENT_DB_PASSWORD:?}@ipcc-pg:5432/ipcc
       IPCC_REDIS_URL: redis://:${REDIS_PASSWORD:?}@ipcc-redis:6379/0
       IPCC_ADMIN_TOKEN: ${ADMIN_TOKEN:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?}
+      IPCC_LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      IPCC_AGENT_MODEL: ${AGENT_MODEL:-claude-haiku-5-5}
+      AWS_REGION: ${AWS_REGION:?}                       # Bedrock: credentials come from the instance role
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       IPCC_THREADS: "2"
     volumes:
       - /data/figures:/data/figures:ro

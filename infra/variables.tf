@@ -82,6 +82,23 @@ variable "compose_version" {
   default     = "v5.8.1"
 }
 
+variable "llm_provider" {
+  description = "Where Claude runs: \"bedrock\" (instance role, no API key) or \"anthropic\" (SSM anthropic_api_key)"
+  type        = string
+  default     = "bedrock"
+  validation {
+    condition     = contains(["bedrock", "anthropic"], var.llm_provider)
+    error_message = "llm_provider must be \"bedrock\" or \"anthropic\"."
+  }
+}
+
+variable "agent_model" {
+  description = "Model id for the agent and the topic check: a Bedrock inference profile id, or a Claude API id with llm_provider = anthropic"
+  type        = string
+  # EU cross-region profile (Claude Haiku 5.5 is not available to this account on Bedrock)
+  default = "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
+}
+
 variable "site_address" {
   description = "Hostname of the app for HTTPS, e.g. \"ipcc.example.dev\" (its DNS A record must point to the Elastic IP); \":80\" = plain HTTP, no domain"
   type        = string

@@ -60,6 +60,7 @@ jobs:
           AGENT_DB_PASSWORD: x
           REGISTRY: registry.example
           IMAGE_TAG: ci
+          AWS_REGION: eu-central-1
         run: |
           docker compose -f docker-compose.yml config -q
           docker compose -f deploy/compose.prod.yml config -q

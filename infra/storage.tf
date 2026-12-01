@@ -53,6 +53,15 @@ resource "aws_ssm_parameter" "site_address" {
   value = var.site_address
 }
 
+# Which model the API calls, and where (written to .env as LLM_PROVIDER / AGENT_MODEL). Not secrets.
+resource "aws_ssm_parameter" "llm" {
+  for_each = { llm_provider = var.llm_provider, agent_model = var.agent_model }
+  name     = "${local.param_prefix}/${each.key}"
+  type     = "String"
+  value    = each.value
+}
+
+# Only read with llm_provider = "anthropic"
 resource "aws_ssm_parameter" "anthropic_api_key" {
   name  = "${local.param_prefix}/anthropic_api_key"
   type  = "SecureString"

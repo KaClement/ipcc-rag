@@ -45,7 +45,14 @@ services:
       IPCC_ADMIN_TOKEN: ${IPCC_ADMIN_TOKEN:-}
       IPCC_CORS_ORIGINS: http://localhost:8080,http://localhost:5173
       IPCC_THREADS: "4"
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in .env}
+      # Claude: the Anthropic API (key) by default, or Bedrock with AWS credentials (see .env.example)
+      IPCC_LLM_PROVIDER: ${IPCC_LLM_PROVIDER:-anthropic}
+      IPCC_AGENT_MODEL: ${IPCC_AGENT_MODEL:-claude-haiku-5-5}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AWS_REGION: ${AWS_REGION:-eu-central-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
     volumes:
       - ./output/figures:/data/figures:ro
     ports:

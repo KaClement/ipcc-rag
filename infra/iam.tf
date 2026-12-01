@@ -150,6 +150,11 @@ resource "aws_iam_role_policy_attachment" "instance" {
   policy_arn = each.value
 }
 
+locals {
+  # "eu.anthropic.claude-haiku-4-5-..." -> "anthropic.claude-haiku-4-5-..."
+  bedrock_model = replace(var.agent_model, "/^(eu|us|apac|global)\\./", "")
+}
+
 data "aws_iam_policy_document" "instance" {
   statement {
     actions = ["ssm:GetParametersByPath", "ssm:GetParameters", "ssm:GetParameter"]
@@ -173,6 +178,18 @@ data "aws_iam_policy_document" "instance" {
   statement {
     actions   = ["ec2:AssociateAddress"]
     resources = ["arn:aws:ec2:${var.region}:${local.account_id}:elastic-ip/${aws_eip.app.allocation_id}", "arn:aws:ec2:${var.region}:${local.account_id}:instance/*"]
+  }
+  # Claude on Bedrock: the configured model only, through its inference profile (which routes the call to
+  # one of several regions, hence the region wildcard on the underlying model)
+  dynamic "statement" {
+    for_each = var.llm_provider == "bedrock" ? [local.bedrock_model] : []
+    content {
+      actions = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+      resources = [
+        "arn:aws:bedrock:${var.region}:${local.account_id}:inference-profile/${var.agent_model}",
+        "arn:aws:bedrock:*::foundation-model/${statement.value}",
+      ]
+    }
   }
   statement {
     actions   = ["ec2:DescribeVolumes", "ec2:DescribeAddresses"]

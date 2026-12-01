@@ -276,7 +276,7 @@ class IPCCAgent:
         fallbacks = llm.supports_server_fallbacks(self.provider) and "haiku" not in self.model
         extra = {} if not fallbacks else {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
         base = dict(model=self.model, max_tokens=16000, system=SYSTEM, tools=[t.to_dict() for t in tools],
-                    output_config={"effort": self.effort}, cache_control={"type": "ephemeral"}, **extra)
+                    output_config=llm.output_config(self.model, self.effort), cache_control={"type": "ephemeral"}, **extra)
         messages = [{"role": "user", "content": question}]
         usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "turns": 0, "llm_cache_hits": 0}
         message = None

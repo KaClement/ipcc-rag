@@ -57,7 +57,7 @@ resource "aws_launch_template" "app" {
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required" # IMDSv2 only
-    http_put_response_hop_limit = 1          # containers cannot reach the instance credentials
+    http_put_response_hop_limit = 2          # the API container signs Bedrock calls with the instance role
   }
 
   block_device_mappings {
