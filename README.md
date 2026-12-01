@@ -1,93 +1,273 @@
-# IPCC AR6 RAG
+# AR6 Explorer: ask the IPCC climate report
 
-Agentic, multimodal retrieval over the IPCC Sixth Assessment Report: the Synthesis Report (SYR) and the three
-Working Group reports (WGI, WGII, WGIII), 5,350 pages. Claude answers questions with tools over a Postgres
-knowledge base and cites every finding as `[report, location, p. N]`.
+[![deploy](https://github.com/KaClement/ipcc-rag/actions/workflows/deploy.yml/badge.svg)](https://github.com/KaClement/ipcc-rag/actions/workflows/deploy.yml)
 
-## Layout
+**Live demo: [ipcc.clement-app.duckdns.org](https://ipcc.clement-app.duckdns.org)**
 
+AR6 Explorer answers questions about the Sixth Assessment Report (AR6) of the Intergovernmental Panel on
+Climate Change (IPCC), the United Nations (UN) review of climate science published in 2021–2023. It covers the
+Synthesis Report (SYR) and the three Working Group reports (WGI, WGII and WGIII), 5,350 pages in all. Answers
+are short, cite the page behind every claim, and show the report's own figures when they help.
+
+> Independent project built on the published reports. Not affiliated with or endorsed by the IPCC.
+
+![AR6 Explorer home page: question box and example questions](docs/screenshot.png)
+
+**Example:** *"Show me the figure of temperature increase over time."* returns a short answer citing
+`[WGI, SPM.1, p. 6]`, with the figure displayed under the answer. SPM stands for Summary for Policymakers.
+
+## What it does
+
+- **Answers from the reports only.** This is a retrieval-augmented generation (RAG) application: a Claude agent
+  searches the reports with tools and writes from what it retrieved, not from its general knowledge. Every claim
+  carries a `[report, p. N]` citation.
+- **Checks its own citations.** Each cited page is matched against the passages the agent actually read. An
+  answer with too few matches is withheld instead of shown.
+- **Shows figures.** 1,377 figures were extracted and described by Claude. The agent opens the relevant ones,
+  and the page displays them with a zoom view.
+- **Passage search.** A second mode returns the closest passages without calling a model, filterable by report.
+- **Fast on repeat questions.** Four cache layers, from identical questions down to individual model calls.
+
+## Architecture
+
+```mermaid
+flowchart TB
+    user(["User browser"])
+
+    subgraph names ["Domain name and certificates"]
+        duck["DuckDNS<br/>ipcc.clement-app.duckdns.org"]
+        le["Let's Encrypt<br/>certificate authority"]
+    end
+
+    subgraph gh ["GitHub"]
+        repo["Repository"]
+        ci["ci.yml<br/>tests, lint, gitleaks, Trivy scan"]
+        deploy["deploy.yml<br/>build, scan, push, roll out"]
+        infra["infra.yml<br/>Terraform plan and apply"]
+        rebuild["rebuild.yml<br/>weekly rebuild with patched bases"]
+    end
+
+    subgraph aws ["Amazon Web Services account, eu-central-1 Frankfurt"]
+        oidc["IAM roles for GitHub<br/>OpenID Connect, no stored keys"]
+        ecr["ECR<br/>backend and frontend images"]
+        s3["S3 bucket<br/>seed dump, figures, release bundles"]
+        tfstate["S3 bucket<br/>Terraform state"]
+        ssm["SSM Parameter Store<br/>secrets and settings"]
+        runcmd["SSM Run Command"]
+        bedrock["Amazon Bedrock<br/>Claude Haiku 4.5, EU inference profile"]
+        budget["AWS Budgets<br/>monthly cost alert"]
+        eip["Elastic IP address"]
+        ebs[("EBS data volume /data<br/>database, cache, figures, certificates")]
+
+        subgraph asg ["Auto Scaling group: one spot instance"]
+            subgraph host ["EC2 c7i-flex.large, Amazon Linux 2023, Docker Compose"]
+                caddy["Caddy 2.11<br/>HTTPS, HSTS, ports 80 and 443"]
+                nginx["nginx 1.31<br/>React app, rate limits, CSP"]
+                api["FastAPI backend<br/>agent, guards, e5-large embeddings"]
+                pg[("Postgres 16 + pgvector<br/>reports, 18,723 chunks")]
+                redis[("Redis 8<br/>4 cache layers")]
+            end
+        end
+    end
+
+    subgraph offline ["Offline ingestion, local machine"]
+        pdf["IPCC report PDFs"] --> docling["Docling conversion"]
+        docling --> structure["sections, tables, cross-references,<br/>figures described by Claude, chunks + embeddings"]
+        structure --> localpg[("local Postgres")]
+    end
+
+    user -->|"DNS lookup"| duck
+    user -->|"HTTPS"| eip --> caddy
+    caddy -->|"certificate"| le
+    caddy --> nginx -->|"/api"| api
+    api --> pg
+    api --> redis
+    api -->|"InvokeModel, instance role"| bedrock
+    pg --- ebs
+    redis --- ebs
+
+    repo --> ci
+    repo --> deploy
+    repo --> infra
+    repo --> rebuild
+    deploy -->|"assume role"| oidc
+    infra -->|"assume role"| oidc
+    deploy -->|"push images"| ecr
+    deploy -->|"release bundle"| s3
+    deploy --> runcmd -->|"deploy.sh: pull, start, health check, rollback"| host
+    infra --> tfstate
+    host -->|"pull"| ecr
+    host -->|"secrets"| ssm
+    localpg -->|"seed_aws.sh: database dump + figures"| s3
+    s3 -->|"restore on an empty volume"| pg
 ```
-backend/            FastAPI API + the runtime library, Dockerfile, tests
-  app/              HTTP layer: routes, settings, request/response models
-  ipcc_rag/         db (pgvector search, navigation), retrieval (e5-large), agent (Claude + tools), text
-  tests/
-frontend/           React + TypeScript (Vite) web app, served by nginx in production
-pipeline/           offline ingestion: PDF -> Docling JSON -> Parquet -> Postgres
-  ipcc_pipeline/    units (report splitting), structure (sections/figures/tables/links/chunks), annotate (figures, Claude)
-evaluation/         retrieval and agent evaluation (RAGAS metrics with Claude Haiku as judge)
-scripts/            database backup/restore, S3 upload
-db/schema.sql       Postgres schema (8 tables, HNSW index)
-infra/              Terraform: ECR, spot EC2 host, S3, secrets, GitHub OIDC roles (see deploy/README.md)
-deploy/             production compose file + deploy script run on the host
-notebooks/          exploration: preprocessing, retrieval model comparison
-.github/workflows/  ci, deploy, infra, rebuild
-data/, output/      PDFs and generated artefacts (not in git)
+
+### What happens when you ask a question
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant N as nginx
+    participant A as FastAPI
+    participant R as Redis
+    participant C as Claude on Bedrock
+    participant P as Postgres
+
+    B->>N: POST /api/ask
+    N->>A: forwarded (10 questions per minute per client)
+    A->>A: remove personal data
+    A->>R: same or similar question already answered?
+    R-->>A: cached answer, if any (returned at once)
+    A->>C: on-topic check
+    loop agent tool loop
+        A->>C: question + tool results so far
+        C-->>A: tool calls (search, get_figure, ...)
+        A->>P: run the tools
+        P-->>A: passages, figures, tables
+    end
+    C-->>A: answer with citations
+    A->>A: check citations against the pages read
+    A->>R: store the verified answer
+    A-->>B: answer, sources, figures
 ```
 
-## Data model
+The agent's tools: `search` (dense retrieval with e5-large embeddings), `get_section`, `get_figure`,
+`get_table`, `follow_ref` (cross-references between reports) and `run_sql`, a read-only Structured Query
+Language (SQL) tool for exact values in tables.
 
-| table | rows | content |
+## The knowledge base
+
+The report PDFs were converted with Docling, rebuilt into a navigable structure, and loaded into Postgres.
+
+| Table | Rows | Content |
 |---|---|---|
-| documents | 73 | one per report unit (SPM, TS, chapter, annex) |
+| documents | 73 | one per report unit: Summary for Policymakers, Technical Summary, chapters, annexes |
 | sections | 8,430 | section tree rebuilt from IPCC numbering |
-| figures | 1,377 | caption + Claude Haiku annotation; images in `output/figures` |
-| tables | 1,024 | Markdown + `table_cells` |
+| figures | 1,377 | caption, image, and a Claude description (key findings, scenarios, regions) |
+| tables | 1,024 | Markdown, plus individual cells in `table_cells` |
 | edges | 32,363 | cross-references, resolved across reports |
-| chunks | 18,723 | retrieval units with e5-large embeddings (1024-d, HNSW) |
+| chunks | 18,723 | retrieval units with e5-large embeddings (1024 dimensions, Hierarchical Navigable Small World (HNSW) index) |
 
-## Run locally
+## Evaluation
 
-```bash
-cp .env.example .env                          # add ANTHROPIC_API_KEY
-python -m venv .venv && .venv/bin/pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
-cd frontend && npm install && cd ..
-
-make db                                       # Postgres + pgvector on :5433, Redis on :6379
-scripts/restore_db.sh output/backups/<file>.dump   # or run the pipeline (hours on CPU)
-make api                                      # http://localhost:8000/docs
-make web                                      # http://localhost:5173
-```
-
-Or everything in containers: `make stack`, then http://localhost:8080.
-
-## API
-
-| method | path | |
-|---|---|---|
-| GET | `/health` | database check |
-| POST | `/api/search` | dense search, no LLM (`{"query", "reports", "kind", "k"}`) |
-| POST | `/api/ask` | agent answer + sources (`{"question"}`) |
-| GET | `/api/figures/{id}` | figure metadata and annotation |
-| GET | `/api/figures/{id}/image/{i}` | figure image |
-| GET | `/api/sections/{id}` | section text |
-| GET | `/api/cache/stats` | hit/miss counters per cache layer |
-
-## Caching (Redis 8)
-
-| layer | key | skips |
-|---|---|---|
-| L1 exact | normalised question + agent model | the whole agent run |
-| L2 semantic | question embedding, cosine ≥ 0.96 **and** same key terms (numbers, years, °C, SSP codes, report names) | the whole agent run |
-| L3 retrieval | search query + filters + k + embedding model | query embedding + pgvector search |
-| L4 LLM | full Claude request (model, prompt, tools, messages so far) | one Claude call |
-
-Every key includes the corpus version (hash of the loaded documents), so reloading the reports invalidates
-everything; entries expire after 30 days. Redis down → the API runs uncached. `{"no_cache": true}` on
-`/api/ask` bypasses all layers. The 0.96 threshold and the key-term guard come from
-`evaluation/semantic_threshold.py`: with similarity alone, "sea level rise by 2100 under SSP1-2.6" and
-"…under SSP5-8.5" score 0.968.
-
-## Pipeline
-
-```bash
-pipeline/run_all.sh                           # convert -> structure -> annotate -> chunks -> load; resumable
-python pipeline/load_db.py AR6_WGI_Ch02       # reload one unit
-```
-
-## Evaluation (SYR)
+Measured on the Synthesis Report (`evaluation/`):
 
 | | |
 |---|---|
-| retrieval, e5-large | MRR@10 0.596, R@10 0.833 (BM25 0.524) |
-| agent, 24 questions | faithfulness 0.974, relevancy 0.990, completeness 0.979, cited 100% |
-| cost | about $0.09 and 17 s per question (Claude Opus 5.5) |
+| Retrieval, e5-large | mean reciprocal rank (MRR@10) 0.596, recall@10 0.833; keyword search (BM25): MRR@10 0.524 |
+| Agent, 24 questions | faithfulness 0.974, relevancy 0.990, completeness 0.979, 100% of answers cited |
+| Cost and latency | about $0.09 and 17 s per question |
+
+The agent scores were measured with Claude Opus 5.5 as the agent and Claude Haiku as the judge, using the
+Retrieval-Augmented Generation Assessment (RAGAS) metrics. Production runs Claude Haiku 4.5 on Amazon Bedrock,
+which costs much less per question.
+
+## Safety and privacy
+
+| Risk | Mitigation |
+|---|---|
+| Personal data in questions | emails, phone numbers, International Bank Account Numbers (IBANs) and card numbers (Luhn-checked) are removed; such questions skip every cache |
+| Prompt injection, off-topic use | on-topic check before the agent runs; the agent answers only from tool results |
+| Unsupported answers | citation check; unverified answers are withheld and never cached |
+| SQL tool | dedicated Postgres role: read access to 6 tables, read-only transactions, one statement, 5 s timeout |
+| Abuse | 10 questions per minute per client (nginx); 16 KB request limit; cache bypass needs an admin token |
+| Web | HTTPS (Hypertext Transfer Protocol Secure) with HTTP Strict Transport Security (HSTS), a strict Content Security Policy (CSP), non-root containers without Linux capabilities |
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Model | Claude Haiku 4.5 on Amazon Bedrock; one setting switches to the Anthropic API |
+| Backend | Python 3.14, FastAPI, Anthropic software development kit (SDK), transformers + PyTorch (e5-large embeddings on the CPU) |
+| Data | Postgres 16 + pgvector, Redis 8 (vector search for the semantic cache) |
+| Frontend | React 19, TypeScript, Vite, served by nginx |
+| Ingestion | Docling, pandas and Parquet, Claude for figure descriptions |
+| Infrastructure | Terraform; Amazon Web Services (AWS): Elastic Compute Cloud (EC2) spot instance, Elastic Container Registry (ECR), Simple Storage Service (S3), Systems Manager (SSM) Parameter Store, Identity and Access Management (IAM) with GitHub OpenID Connect (OIDC), Bedrock; Caddy with Let's Encrypt |
+| Continuous integration and deployment (CI/CD) | GitHub Actions: tests, lint, gitleaks secret scan, Trivy image scan, deploy with automatic rollback |
+
+## Run locally
+
+Requirements: Docker, Python 3.12 or later, Node 22, and either an Anthropic API key or AWS credentials with
+Bedrock access.
+
+```bash
+cp .env.example .env                  # add ANTHROPIC_API_KEY, or the Bedrock settings (see below)
+python -m venv .venv && .venv/bin/pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
+cd frontend && npm install && cd ..
+
+make db                               # Postgres + pgvector on :5433, Redis on :6379
+scripts/restore_db.sh output/backups/<file>.dump    # or `make pipeline` to build it (hours on a CPU)
+make api                              # API on http://localhost:8000/docs
+make web                              # web app on http://localhost:5173
+```
+
+Or everything in containers: `make stack`, then open http://localhost:8080. Tests: `make test`.
+
+### Configuration
+
+| Variable | Default | |
+|---|---|---|
+| `IPCC_LLM_PROVIDER` | `anthropic` | `anthropic` (uses `ANTHROPIC_API_KEY`) or `bedrock` (uses AWS credentials and `AWS_REGION`) |
+| `IPCC_AGENT_MODEL` | `claude-haiku-5-5` | on Bedrock, an inference profile ID such as `eu.anthropic.claude-haiku-4-5-20251001-v1:0` |
+| `IPCC_AGENT_EFFORT` | `medium` | reasoning effort, for models that support it |
+| `IPCC_TOPIC_CHECK` | `1` | screen off-topic questions before the agent runs |
+| `IPCC_DATABASE_URL` | local Postgres | main database |
+| `IPCC_AGENT_DATABASE_URL` | local Postgres | read-only role for the SQL tool (created at startup) |
+| `IPCC_REDIS_URL` | local Redis | empty disables caching |
+| `IPCC_CACHE_TTL_DAYS` | `7` | how long cached entries live |
+| `IPCC_ADMIN_TOKEN` | empty | allows `no_cache` on `/api/ask` |
+
+## Deployment
+
+A merge to `main` runs the tests and scans, builds both images, pushes them to ECR, and deploys them over SSM
+to a single EC2 spot instance running Docker Compose. The deploy script checks health over HTTPS and rolls back
+to the previous release if the new one is unhealthy. The stack costs about $40 a month, plus model usage.
+Runbook, costs and first setup: [deploy/README.md](deploy/README.md).
+
+## API
+
+| Method | Path | |
+|---|---|---|
+| GET | `/health` | database check |
+| POST | `/api/ask` | agent answer with sources, figures and checks (`{"question"}`) |
+| POST | `/api/search` | passage search, no model call (`{"query", "reports", "kind", "k"}`) |
+| GET | `/api/figures/{id}` | figure metadata and description |
+| GET | `/api/figures/{id}/image/{i}` | figure image |
+| GET | `/api/sections/{id}` | section text |
+
+Interactive documentation at `/docs` when running locally.
+
+## Caching
+
+| Layer | Key | Skips |
+|---|---|---|
+| 1. Exact | normalised question + model | the whole agent run |
+| 2. Semantic | question embedding with cosine similarity ≥ 0.96 **and** the same key terms (numbers, years, °C, scenario codes, report names) | the whole agent run |
+| 3. Retrieval | search query + filters + number of results + embedding model | embedding and vector search |
+| 4. Model call | the full Claude request | one Claude call |
+
+Every key includes a hash of the loaded corpus, so reloading the reports invalidates the cache. If Redis is
+down, the API keeps working uncached. The key-term rule comes from `evaluation/semantic_threshold.py`: by
+similarity alone, "sea level rise by 2100 under SSP1-2.6" and "…under SSP5-8.5" score 0.968, although these
+two Shared Socioeconomic Pathways (SSP) scenarios give very different answers.
+
+## Repository layout
+
+```
+backend/        FastAPI app (app/) and runtime library (ipcc_rag/: agent, guards, cache, db, retrieval), tests
+frontend/       React + TypeScript web app, nginx configuration
+pipeline/       ingestion: PDF -> Docling JSON -> structure, figures, chunks -> Postgres (run_all.sh, resumable)
+evaluation/     retrieval and agent evaluation, cache threshold study
+db/schema.sql   Postgres schema
+infra/          Terraform for AWS
+deploy/         production compose file, Caddyfile, deploy script, runbook
+scripts/        database backup and restore, upload of the seed data to S3
+notebooks/      exploration: preprocessing, retrieval model comparison
+docs/           screenshot
+```
+
+## Data and credits
+
+The reports are © IPCC and are used here for question answering with citations back to the original pages:
+[ipcc.ch/assessment-report/ar6](https://www.ipcc.ch/assessment-report/ar6/). The PDFs and generated artefacts
+are not stored in this repository.
