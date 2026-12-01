@@ -1,0 +1,66 @@
+#!/bin/bash
+# First boot of each instance the auto scaling group launches (Amazon Linux 2023, arm64):
+# Elastic IP, swap, Docker + Compose, data volume, then the release in service (if any).
+# Log: /var/log/ipcc-bootstrap.log
+set -euxo pipefail
+exec > >(tee -a /var/log/ipcc-bootstrap.log) 2>&1
+
+REGION=${region}
+export AWS_DEFAULT_REGION=$REGION
+IMDS_TOKEN=$(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+INSTANCE_ID=$(curl -fsS -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+
+# Fixed public address (the previous instance may still hold it while it terminates)
+for _ in $(seq 1 30); do
+  aws ec2 associate-address --allocation-id ${eip_allocation_id} --instance-id "$INSTANCE_ID" --allow-reassociation && break
+  sleep 10
+done
+
+# 2 GB swap: headroom for the 4 GB instance
+if [ ! -f /swapfile ]; then
+  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile
+fi
+swapon /swapfile || true
+grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+
+# Docker + Compose plugin (pinned release, checksum verified)
+dnf install -y docker
+mkdir -p /usr/local/lib/docker/cli-plugins
+cd /tmp
+curl -fsSLO https://github.com/docker/compose/releases/download/${compose_version}/docker-compose-linux-aarch64
+curl -fsSLO https://github.com/docker/compose/releases/download/${compose_version}/docker-compose-linux-aarch64.sha256
+sha256sum -c docker-compose-linux-aarch64.sha256
+install -m 755 docker-compose-linux-aarch64 /usr/local/lib/docker/cli-plugins/docker-compose
+systemctl enable --now docker
+
+# Data volume: wait until the previous instance has released it, attach, format only if blank, mount
+VOLUME=${data_volume_id}
+for _ in $(seq 1 60); do
+  STATE=$(aws ec2 describe-volumes --volume-ids "$VOLUME" --query 'Volumes[0].State' --output text || echo unknown)
+  if [ "$STATE" = available ]; then
+    aws ec2 attach-volume --volume-id "$VOLUME" --instance-id "$INSTANCE_ID" --device /dev/sdf && break
+  fi
+  sleep 10
+done
+DEVICE=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_$(echo "$VOLUME" | tr -d -)
+for _ in $(seq 1 60); do [ -e "$DEVICE" ] && break; sleep 2; done
+blkid "$DEVICE" || mkfs.xfs "$DEVICE"
+mkdir -p /data
+grep -q ' /data ' /etc/fstab || echo "$DEVICE /data xfs defaults,nofail 0 2" >> /etc/fstab
+mount -a
+mkdir -p /data/pg /data/redis /data/figures
+
+# Settings for deploy.sh
+mkdir -p /opt/ipcc
+cat > /opt/ipcc/instance.env <<EOF
+REGION=$REGION
+BUCKET=${bucket}
+REGISTRY=${registry}
+PARAM_PREFIX=${param_prefix}
+EOF
+
+# Redeploy the release in service (none yet on the very first boot: the deploy workflow does it)
+if TAG=$(aws s3 cp s3://${bucket}/deploy/current - 2>/dev/null) && [ -n "$TAG" ]; then
+  aws s3 cp --recursive --only-show-errors "s3://${bucket}/deploy/bundles/$TAG/" /opt/ipcc/
+  bash /opt/ipcc/deploy.sh "$TAG"
+fi

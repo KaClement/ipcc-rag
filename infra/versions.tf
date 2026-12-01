@@ -5,15 +5,19 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.0"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
+    }
   }
 
-  # Remote state, enabled in phase 6 once the state bucket exists:
-  # backend "s3" {
-  #   bucket       = "ipcc-rag-tfstate"
-  #   key          = "ipcc-rag/terraform.tfstate"
-  #   region       = "eu-central-1"
-  #   use_lockfile = true
-  # }
+  # Remote state in the bucket created by bootstrap/. The bucket name contains the account id, so it is
+  # passed at init:  terraform init -backend-config="bucket=ipcc-rag-tfstate-<account>" -backend-config="region=eu-central-1"
+  backend "s3" {
+    key          = "ipcc-rag/terraform.tfstate"
+    use_lockfile = true
+    encrypt      = true
+  }
 }
 
 provider "aws" {

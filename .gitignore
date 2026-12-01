@@ -24,3 +24,10 @@ dist/
 !.vscode/settings.json
 .idea/
 .DS_Store
+
+# terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example

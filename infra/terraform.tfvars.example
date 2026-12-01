@@ -1,0 +1,5 @@
+# Copy to terraform.tfvars (git-ignored). In GitHub Actions the same values come from TF_VAR_* variables.
+github_repository = "your-github-user/IPCC_RAG"
+alert_email       = "" # address for budget alerts; empty = no budget
+# monthly_budget_usd = 30
+# instance_types     = ["t4g.medium"]

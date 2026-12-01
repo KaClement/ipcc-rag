@@ -14,10 +14,11 @@ backend/            FastAPI API + the runtime library, Dockerfile, tests
 frontend/           React + TypeScript (Vite) web app, served by nginx in production
 pipeline/           offline ingestion: PDF -> Docling JSON -> Parquet -> Postgres
   ipcc_pipeline/    units (report splitting), structure (sections/figures/tables/links/chunks), annotate (figures, Claude)
-evaluation/         retrieval and agent evaluation (Claude Haiku as judge)
+evaluation/         retrieval and agent evaluation (RAGAS metrics with Claude Haiku as judge)
 scripts/            database backup/restore, S3 upload
 db/schema.sql       Postgres schema (8 tables, HNSW index)
-infra/              Terraform (resources added in phase 6)
+infra/              Terraform: ECR, spot EC2 host, S3, secrets, GitHub OIDC roles (see deploy/README.md)
+deploy/             production compose file + deploy script run on the host
 notebooks/          exploration: preprocessing, retrieval model comparison
 .github/workflows/  ci, deploy, infra, rebuild
 data/, output/      PDFs and generated artefacts (not in git)

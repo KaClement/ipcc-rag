@@ -1,0 +1,70 @@
+# Deploying to AWS
+
+One Graviton spot instance (t4g.medium, eu-central-1c) runs the whole stack with docker compose: nginx +
+web app on port 80, the API, Postgres and Redis. Images are built by GitHub Actions and stored in ECR.
+Expected cost: about **$21/month** (spot instance ~$13-15, 30 GB of disk ~$3, Elastic IP ~$3.65,
+ECR ~$1), before the Anthropic API.
+
+```
+merge to main ─► ci.yml (tests, scans) ─► build arm64 images ─► Trivy ─► push to ECR ─► SSM: deploy.sh <tag>
+                                                                                      (rollback if unhealthy)
+```
+
+| Path | Role |
+|---|---|
+| `infra/bootstrap/` | one-off: S3 bucket for the Terraform state |
+| `infra/` | ECR, S3 bucket, secrets (SSM), GitHub OIDC roles, spot instance (auto scaling group of 1), data volume, Elastic IP, budget |
+| `deploy/compose.prod.yml` | the production stack (memory sized for 4 GB) |
+| `deploy/deploy.sh` | runs on the host: secrets → `.env`, pull, first-time data load, start, health check, rollback |
+| `scripts/seed_aws.sh` | uploads the local database dump and figures to S3 (restored on an empty data volume) |
+
+## First setup (once)
+
+Needs: Terraform ≥ 1.9, the AWS CLI logged in with an admin profile, the repository pushed to GitHub.
+
+1. **State bucket**
+   ```bash
+   terraform -chdir=infra/bootstrap init && terraform -chdir=infra/bootstrap apply
+   ```
+2. **Infrastructure**
+   ```bash
+   cp infra/terraform.tfvars.example infra/terraform.tfvars      # set github_repository, alert_email
+   terraform -chdir=infra init -backend-config="bucket=$(terraform -chdir=infra/bootstrap output -raw state_bucket)" \
+                               -backend-config="region=eu-central-1"
+   terraform -chdir=infra apply
+   ```
+   If the account already has a GitHub OIDC provider, add `create_github_oidc_provider = false`.
+3. **Anthropic API key** (typed at a prompt, so it stays out of the shell history and the Terraform state)
+   ```bash
+   read -rs KEY && aws ssm put-parameter --region eu-central-1 --name /ipcc-rag/anthropic_api_key \
+     --type SecureString --overwrite --value "$KEY"; unset KEY
+   ```
+4. **Corpus seed** (local stack running)
+   ```bash
+   BUCKET=$(terraform -chdir=infra output -raw bucket) scripts/seed_aws.sh
+   ```
+5. **GitHub settings**
+   - *Settings → Environments → New environment* `production`; *Deployment branches*: `main` only.
+   - *Settings → Secrets and variables → Actions → Variables*: the values of
+     `terraform -chdir=infra output github_variables`, plus `TF_STATE_BUCKET` (the bootstrap bucket) and
+     optionally `ALERT_EMAIL`.
+   - *Settings → Branches*: protect `main` (pull request required; required checks `backend`, `frontend`,
+     `config`, `secrets`, `images`).
+   - *Settings → Actions → General*: "Require approval for all outside collaborators" for fork pull requests.
+6. **First deploy**: merge to `main`, or run the `deploy` workflow by hand. The app is at
+   `terraform -chdir=infra output -raw url`. The first boot of the instance installs Docker and waits for
+   this deploy; the first deploy also restores the database (a few minutes).
+
+## Operations
+
+| Task | How |
+|---|---|
+| Shell on the host (no SSH) | `aws ssm start-session --target <instance-id>` (needs the Session Manager plugin) |
+| Logs | on the host: `cd /opt/ipcc && sudo docker compose -f compose.prod.yml logs -f backend`; boot: `/var/log/ipcc-bootstrap.log` |
+| Roll back | on the host: `sudo bash /opt/ipcc/deploy.sh <older tag>` (the last 5 images are kept in ECR) |
+| Stop paying for the instance | `aws autoscaling set-desired-capacity --auto-scaling-group-name ipcc-rag --desired-capacity 0` (data volume, Elastic IP (~$3.65/month) and images remain); `1` to start again, which redeploys the current release |
+| Spot interruption | automatic: the group launches a replacement, which reattaches the data volume and Elastic IP and redeploys (a few minutes of downtime) |
+| Reload the corpus | reload locally, run `scripts/seed_aws.sh`, then on the host stop the stack, empty `/data/pg`, and run `deploy.sh <current tag>` |
+| Remove everything | `terraform -chdir=infra destroy` (also deletes the data volume and the bucket must be emptied first) |
+
+The weekly `rebuild` workflow rebuilds the images without cache (base image security patches) and deploys them.
