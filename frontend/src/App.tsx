@@ -1,5 +1,6 @@
-import { useState, type FormEvent, type ReactNode } from "react";
-import { ask, figureImage, search, REPORTS, type AskResponse, type Passage, type Report } from "./api";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { apiUrl, ask, figureImage, search, REPORTS, type AskResponse, type Figure, type Passage, type Report } from "./api";
+import { REPORT_INFO } from "./reports";
 
 type Mode = "ask" | "search";
 
@@ -7,37 +8,68 @@ const EXAMPLES = [
   "How much has the world warmed since pre-industrial times?",
   "What are the projected sea level rise ranges by 2100 under SSP1-2.6 and SSP5-8.5?",
   "Which mitigation options have the largest potential to reduce emissions by 2030?",
+  "What are the limits to adaptation for coastal communities?",
 ];
 
 export default function App() {
   const [mode, setMode] = useState<Mode>("ask");
+  const [searchFilter, setSearchFilter] = useState<Report[]>([]);
+
+  const openSearch = (r?: Report) => {
+    setSearchFilter(r ? [r] : []);
+    setMode("search");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   return (
-    <div className="page">
-      <header>
-        <h1>IPCC AR6 Explorer</h1>
-        <p className="sub">Answers from the Sixth Assessment Report: SYR, WGI, WGII and WGIII, with citations.</p>
-        <nav>
-          <button className={mode === "ask" ? "tab on" : "tab"} onClick={() => setMode("ask")}>Ask</button>
-          <button className={mode === "search" ? "tab on" : "tab"} onClick={() => setMode("search")}>Search passages</button>
-        </nav>
+    <>
+      <div className="notice">
+        <div className="wrap">
+          Independent tool built on the published AR6 reports. Not affiliated with or endorsed by the IPCC.
+        </div>
+      </div>
+      <header className="site-header">
+        <div className="wrap header-row">
+          <a className="brand" href="/" onClick={(e) => { e.preventDefault(); setMode("ask"); }}>
+            <BrandMark />
+            <span className="brand-text">
+              <span className="brand-name">AR6 Explorer</span>
+              <span className="brand-tag">Climate assessment reader</span>
+            </span>
+          </a>
+          <nav className="main-nav" aria-label="Main">
+            <button className={mode === "ask" ? "on" : ""} onClick={() => setMode("ask")}>Ask a question</button>
+            <button className={mode === "search" ? "on" : ""} onClick={() => openSearch()}>Search passages</button>
+            <a href="#reports">The reports</a>
+          </nav>
+        </div>
       </header>
-      <main>{mode === "ask" ? <AskView /> : <SearchView />}</main>
-    </div>
+
+      {mode === "ask" ? <AskView /> : <SearchView key={searchFilter.join(",")} initialReports={searchFilter} />}
+
+      <ReportsSection onSearch={openSearch} />
+      <Footer />
+    </>
   );
 }
+
+/* ---------- Ask ---------- */
 
 function AskView() {
   const [question, setQuestion] = useState("");
   const [result, setResult] = useState<AskResponse | null>(null);
+  const [asked, setAsked] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState<string | null>(null);
 
   async function submit(e?: FormEvent, q = question) {
     e?.preventDefault();
-    if (q.trim().length < 2) return;
+    if (q.trim().length < 2 || loading) return;
     setLoading(true);
     setError(null);
     setResult(null);
+    setAsked(q.trim());
     try {
       setResult(await ask(q.trim()));
     } catch (err) {
@@ -47,48 +79,116 @@ function AskView() {
     }
   }
 
+  function jumpToSource(report: Report, page: string | null) {
+    if (!result) return;
+    const match =
+      result.sources.find((s) => s.report === report && page && s.page_printed === page) ??
+      result.sources.find((s) => s.report === report);
+    if (!match) return;
+    document.getElementById(`src-${match.chunk_id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlight(match.chunk_id);
+  }
+
+  useEffect(() => {
+    if (!highlight) return;
+    const t = setTimeout(() => setHighlight(null), 1800);
+    return () => clearTimeout(t);
+  }, [highlight]);
+
   return (
-    <section>
-      <form onSubmit={submit} className="ask">
-        <textarea
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && submit(e)}
-          placeholder="Ask a question about climate change…"
-          rows={3}
-        />
-        <button type="submit" disabled={loading}>{loading ? "Researching…" : "Ask"}</button>
-      </form>
-      {!result && !loading && (
-        <div className="examples">
-          {EXAMPLES.map((q) => (
-            <button key={q} onClick={() => { setQuestion(q); submit(undefined, q); }}>{q}</button>
-          ))}
-        </div>
-      )}
-      {loading && <p className="muted">The agent is searching the reports; this usually takes 10–30 s.</p>}
-      {error && <p className="error">{error}</p>}
-      {result && (
-        <>
-          <article className="answer">{renderAnswer(result.answer)}</article>
-          <p className="muted small">
-            {result.tool_calls.length} tool calls
-            {result.usage.turns ? ` · ${result.usage.turns} turns` : ""}
-          </p>
-          <h2>Sources</h2>
-          <Passages items={result.sources} />
-        </>
-      )}
-    </section>
+    <>
+      <Hero
+        kicker="Sixth Assessment Report · AR6"
+        title="Ask the climate assessment"
+        lede="Questions are answered from the Synthesis Report and the three Working Group contributions, with a citation for every claim."
+      >
+        <form onSubmit={submit} className="hero-form">
+          <label htmlFor="q" className="sr-only">Your question</label>
+          <textarea
+            id="q"
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && submit(e)}
+            placeholder="e.g. How will heatwaves change at 2 °C of global warming?"
+            rows={2}
+          />
+          <button type="submit" disabled={loading}>{loading ? "Researching…" : "Ask"}</button>
+        </form>
+        <p className="hero-hint">
+          Press Enter to ask · Shift + Enter for a new line · Please don't include personal information: emails,
+          phone numbers and similar details are removed automatically, and questions are processed by Anthropic's
+          Claude.
+        </p>
+      </Hero>
+
+      <main className="wrap content">
+        {!result && !loading && !error && (
+          <section className="examples-block">
+            <SectionHeading kicker="Get started" title="Example questions" />
+            <div className="examples">
+              {EXAMPLES.map((q) => (
+                <button key={q} onClick={() => { setQuestion(q); submit(undefined, q); }}>
+                  <span>{q}</span>
+                  <Arrow />
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {loading && (
+          <section className="loading" aria-live="polite">
+            <p className="asked">{asked}</p>
+            <div className="progress"><span /></div>
+            <p className="muted">Searching the reports and checking sources. This usually takes 10 to 30 seconds.</p>
+          </section>
+        )}
+
+        {error && <p className="error" role="alert">{error}</p>}
+
+        {result && (
+          <div className="result-grid">
+            <article className="answer">
+              <span className="kicker">Answer</span>
+              <h2 className="asked">{asked}</h2>
+              {result.notices?.map((n) => <p key={n} className="notice-box">{n}</p>)}
+              <div className={`answer-body ${result.blocked ? "blocked" : ""}`}>
+                {result.blocked ? <p>{result.answer}</p> : renderAnswer(result.answer, jumpToSource)}
+              </div>
+              {result.figures?.length > 0 && <Figures items={result.figures} />}
+              <p className="run-meta">
+                {result.checks?.citations ? (
+                  <>{result.checks.supported} of {result.checks.citations} citations matched to retrieved passages · </>
+                ) : null}
+                Based on {result.sources.length} passage{result.sources.length === 1 ? "" : "s"}
+                {" · "}{result.tool_calls.length} search{result.tool_calls.length === 1 ? "" : "es"}
+                {result.usage.turns ? ` · ${result.usage.turns} turns` : ""}
+              </p>
+            </article>
+            {result.sources.length > 0 && (
+              <aside className="sources">
+                <h3 className="aside-title">{result.blocked ? "Passages consulted" : "Sources"}</h3>
+                <Passages items={result.sources} highlight={highlight} compact />
+              </aside>
+            )}
+          </div>
+        )}
+      </main>
+    </>
   );
 }
 
-function SearchView() {
+/* ---------- Search ---------- */
+
+function SearchView({ initialReports }: { initialReports: Report[] }) {
   const [query, setQuery] = useState("");
-  const [reports, setReports] = useState<Report[]>([]);
+  const [reports, setReports] = useState<Report[]>(initialReports);
   const [items, setItems] = useState<Passage[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => inputRef.current?.focus(), []);
 
   const toggle = (r: Report) => setReports((rs) => (rs.includes(r) ? rs.filter((x) => x !== r) : [...rs, r]));
 
@@ -107,71 +207,287 @@ function SearchView() {
   }
 
   return (
-    <section>
-      <form onSubmit={submit} className="search">
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. SSP5-8.5 sea level rise 2100" />
-        <button type="submit" disabled={loading}>{loading ? "…" : "Search"}</button>
-      </form>
-      <div className="filters">
-        {REPORTS.map((r) => (
-          <label key={r}>
-            <input type="checkbox" checked={reports.includes(r)} onChange={() => toggle(r)} /> {r}
-          </label>
-        ))}
+    <>
+      <Hero
+        kicker="Sixth Assessment Report · AR6"
+        title="Search the reports"
+        lede="Find the original passages, figures and tables, ranked by relevance to your query."
+      >
+        <form onSubmit={submit} className="hero-form single">
+          <label htmlFor="s" className="sr-only">Search query</label>
+          <input
+            id="s"
+            ref={inputRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="e.g. SSP5-8.5 sea level rise 2100"
+          />
+          <button type="submit" disabled={loading}>{loading ? "Searching…" : "Search"}</button>
+        </form>
+        <div className="filters" role="group" aria-label="Filter by report">
+          <span className="filters-label">Reports</span>
+          {REPORTS.map((r) => (
+            <button
+              key={r}
+              type="button"
+              className={`chip ${r} ${reports.includes(r) ? "on" : ""}`}
+              aria-pressed={reports.includes(r)}
+              onClick={() => toggle(r)}
+            >
+              {r}
+            </button>
+          ))}
+          {reports.length > 0 && (
+            <button type="button" className="chip-clear" onClick={() => setReports([])}>Clear</button>
+          )}
+        </div>
+      </Hero>
+
+      <main className="wrap content">
+        {error && <p className="error" role="alert">{error}</p>}
+        {loading && <div className="progress"><span /></div>}
+        {items && !loading && (
+          <section>
+            <SectionHeading
+              kicker="Results"
+              title={`${items.length} passage${items.length === 1 ? "" : "s"}`}
+              note={reports.length ? `in ${reports.join(", ")}` : "across all reports"}
+            />
+            <Passages items={items} />
+          </section>
+        )}
+        {!items && !loading && !error && (
+          <p className="muted empty">Enter a query above. Use the report chips to narrow the search.</p>
+        )}
+      </main>
+    </>
+  );
+}
+
+/* ---------- Shared pieces ---------- */
+
+function Hero({ kicker, title, lede, children }: { kicker: string; title: string; lede: string; children: ReactNode }) {
+  return (
+    <section className="hero">
+      <div className="wrap hero-inner">
+        <span className="hero-kicker">{kicker}</span>
+        <h1>{title}</h1>
+        <p className="hero-lede">{lede}</p>
+        {children}
       </div>
-      {error && <p className="error">{error}</p>}
-      {items && <Passages items={items} />}
+      <div className="wg-band" aria-hidden="true">
+        {REPORTS.map((r) => <span key={r} className={r} />)}
+      </div>
     </section>
   );
 }
 
-function Passages({ items }: { items: Passage[] }) {
-  if (!items.length) return <p className="muted">No passages.</p>;
+function SectionHeading({ kicker, title, note }: { kicker: string; title: string; note?: string }) {
   return (
-    <ol className="passages">
-      {items.map((p) => (
-        <li key={p.chunk_id}>
-          <div className="meta">
-            <span className={`badge ${p.report}`}>{p.report}</span>
-            <span className="where">{p.context}</span>
+    <div className="section-heading">
+      <span className="kicker">{kicker}</span>
+      <h2>
+        {title}
+        {note && <span className="note"> {note}</span>}
+      </h2>
+    </div>
+  );
+}
+
+/** Drop PDF control and private-use glyphs and the redundant "IPCC AR6 WGI >" prefix. */
+const clean = (t: string) => t.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uE000-\uF8FF]/g, "").replace(/[ \t]{2,}/g, " ");
+const cleanContext = (c: string) => clean(c).replace(/^IPCC AR6 (SYR|WGI{1,3})\s*>\s*/, "");
+
+function Passages({ items, highlight, compact }: { items: Passage[]; highlight?: string | null; compact?: boolean }) {
+  if (!items.length) return <p className="muted">No passages found.</p>;
+  return (
+    <ol className={`passages ${compact ? "compact" : ""}`}>
+      {items.map((raw, i) => {
+        const p = { ...raw, text: clean(raw.text) };
+        return (
+        <li key={p.chunk_id} id={`src-${p.chunk_id}`} className={`passage ${p.report} ${highlight === p.chunk_id ? "flash" : ""}`}>
+          <div className="passage-head">
+            <span className="num">{i + 1}</span>
+            <span className={`report-tag ${p.report}`}>{p.report}</span>
+            {p.kind !== "text" && <span className="kind">{p.kind}</span>}
             {p.page_printed && <span className="page">p. {p.page_printed}</span>}
-            {p.score != null && <span className="score">{p.score.toFixed(3)}</span>}
+            {p.score != null && !compact && <span className="score" title="Relevance score">{p.score.toFixed(3)}</span>}
           </div>
+          {p.context && <p className="context">{cleanContext(p.context)}</p>}
           {p.kind === "figure" && p.figure_id && (
-            <a href={figureImage(p.figure_id)} target="_blank" rel="noreferrer">
-              <img className="thumb" src={figureImage(p.figure_id)} alt={p.context ?? "figure"} loading="lazy" />
+            <a href={figureImage(p.figure_id)} target="_blank" rel="noreferrer" className="thumb-link">
+              <img className="thumb" src={figureImage(p.figure_id)} alt={p.context ?? "Figure"} loading="lazy" />
             </a>
           )}
           <details>
-            <summary>{p.text.slice(0, 220)}{p.text.length > 220 ? "…" : ""}</summary>
+            <summary>{p.text.slice(0, compact ? 160 : 260)}{p.text.length > (compact ? 160 : 260) ? "…" : ""}</summary>
             <p className="full">{p.text}</p>
           </details>
         </li>
-      ))}
+        );
+      })}
     </ol>
   );
 }
 
-/** Minimal Markdown: paragraphs, bullet lists, **bold**, *italic*. Citations [WGI, SPM A.1, p. 4] are highlighted. */
-function renderAnswer(md: string): ReactNode[] {
-  const blocks = md.split(/\n{2,}/);
-  return blocks.map((block, i) => {
-    const lines = block.split("\n");
-    if (lines.every((l) => /^\s*[-*]\s+/.test(l))) {
-      return <ul key={i}>{lines.map((l, j) => <li key={j}>{inline(l.replace(/^\s*[-*]\s+/, ""))}</li>)}</ul>;
-    }
-    const h = block.match(/^#{1,4}\s+(.*)/);
-    if (h) return <h3 key={i}>{inline(h[1])}</h3>;
-    return <p key={i}>{inline(block)}</p>;
-  });
+function Figures({ items }: { items: Figure[] }) {
+  return (
+    <section className="figures">
+      {items.map((f) => {
+        const caption = f.caption ? clean(f.caption) : "";
+        return (
+          <figure key={f.figure_id} className={`figure ${f.report ?? ""}`}>
+            {f.images.map((src, i) => (
+              <a key={i} href={apiUrl(src)} target="_blank" rel="noreferrer" title="Open full size">
+                <img src={apiUrl(src)} alt={f.label ?? "Figure"} loading="lazy" />
+              </a>
+            ))}
+            <figcaption>
+              <span className="figure-label">
+                {f.report && <span className={`report-tag ${f.report}`}>{f.report}</span>}
+                {f.label && <strong>{f.label}</strong>}
+                {f.page_printed && <span className="page">p. {f.page_printed}</span>}
+              </span>
+              {caption && (
+                <details>
+                  <summary>{caption.slice(0, 180)}{caption.length > 180 ? "…" : ""}</summary>
+                  <p>{caption}</p>
+                </details>
+              )}
+            </figcaption>
+          </figure>
+        );
+      })}
+    </section>
+  );
 }
 
-function inline(text: string): ReactNode[] {
+function ReportsSection({ onSearch }: { onSearch: (r: Report) => void }) {
+  return (
+    <section id="reports" className="reports-section">
+      <div className="wrap">
+        <SectionHeading kicker="Coverage" title="The four AR6 reports" />
+        <div className="report-cards">
+          {REPORTS.map((r) => {
+            const info = REPORT_INFO[r];
+            return (
+              <article key={r} className={`report-card ${r}`}>
+                <span className="card-label">{info.label}</span>
+                <h3>{info.title}</h3>
+                <p>{info.blurb}</p>
+                <div className="card-foot">
+                  <span className="year">{info.year}</span>
+                  <button onClick={() => onSearch(r)}>Search this report <Arrow /></button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Footer() {
+  return (
+    <footer className="site-footer">
+      <div className="wrap footer-grid">
+        <div>
+          <div className="footer-brand"><BrandMark light /> AR6 Explorer</div>
+          <p>
+            A retrieval-augmented reader for the IPCC Sixth Assessment Report. Answers are generated automatically and
+            may contain errors: always check the cited passages.
+          </p>
+        </div>
+        <div>
+          <h4>Reports covered</h4>
+          <ul>
+            {REPORTS.map((r) => <li key={r}>{REPORT_INFO[r].label}: {REPORT_INFO[r].title}</li>)}
+          </ul>
+        </div>
+        <div>
+          <h4>Disclaimer</h4>
+          <p>
+            This is an independent project. It is not affiliated with, endorsed by or produced by the Intergovernmental
+            Panel on Climate Change. Report content remains the work of its authors.
+          </p>
+        </div>
+      </div>
+    </footer>
+  );
+}
+
+function BrandMark({ light }: { light?: boolean }) {
+  return (
+    <svg className="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+      <circle cx="20" cy="20" r="18" fill="none" stroke={light ? "#fff" : "var(--primary)"} strokeWidth="2.5" />
+      <path d="M6 24c5-3 9-3 14 0s9 3 14 0" fill="none" stroke="var(--wgi)" strokeWidth="2.5" strokeLinecap="round" />
+      <path d="M6 18c5-3 9-3 14 0s9 3 14 0" fill="none" stroke="var(--wgii)" strokeWidth="2.5" strokeLinecap="round" />
+      <path d="M8 12c4-2.5 8-2.5 12 0s8 2.5 12 0" fill="none" stroke="var(--wgiii)" strokeWidth="2.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function Arrow() {
+  return (
+    <svg className="arrow" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/* ---------- Answer rendering ---------- */
+
+type Jump = (report: Report, page: string | null) => void;
+
+/** Minimal Markdown: paragraphs, bullet lists, headings, **bold**, *italic*. Citations like [WGI, SPM A.1, p. 4] become chips. */
+function renderAnswer(md: string, jump: Jump): ReactNode[] {
+  const out: ReactNode[] = [];
+  md.split(/\n{2,}/).forEach((block, i) => {
+    const h = block.match(/^#{1,4}\s+(.*)/);
+    if (h) {
+      out.push(<h3 key={i}>{inline(h[1], jump)}</h3>);
+      return;
+    }
+    // Group consecutive bullet lines into a list; other lines become paragraphs.
+    let bullets: string[] = [];
+    let para: string[] = [];
+    const flush = (k: string) => {
+      if (para.length) out.push(<p key={`${k}p`}>{inline(para.join(" "), jump)}</p>);
+      if (bullets.length) out.push(<ul key={`${k}u`}>{bullets.map((b, j) => <li key={j}>{inline(b, jump)}</li>)}</ul>);
+      para = [];
+      bullets = [];
+    };
+    block.split("\n").forEach((line, j) => {
+      const b = line.match(/^\s*[-*]\s+(.*)/);
+      if (b) {
+        if (para.length) flush(`${i}-${j}`);
+        bullets.push(b[1]);
+      } else if (line.trim()) {
+        if (bullets.length) flush(`${i}-${j}`);
+        para.push(line.trim());
+      }
+    });
+    flush(`${i}-end`);
+  });
+  return out;
+}
+
+function inline(text: string, jump: Jump): ReactNode[] {
   const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*|\[(?:SYR|WGI{1,3})[^\]]*\])/g);
   return parts.map((part, i) => {
     if (part.startsWith("**") && part.endsWith("**")) return <strong key={i}>{part.slice(2, -2)}</strong>;
     if (part.startsWith("*") && part.endsWith("*") && part.length > 2) return <em key={i}>{part.slice(1, -1)}</em>;
-    if (/^\[(SYR|WGI{1,3})/.test(part)) return <cite key={i}>{part}</cite>;
+    const c = part.match(/^\[(SYR|WGIII|WGII|WGI)\b(.*)\]$/);
+    if (c) {
+      const report = c[1] as Report;
+      const page = c[2].match(/p\.\s*([\w.-]+)/)?.[1] ?? null;
+      return (
+        <button key={i} type="button" className={`cite ${report}`} onClick={() => jump(report, page)} title="Show source">
+          {part.slice(1, -1)}
+        </button>
+      );
+    }
     return part;
   });
 }
