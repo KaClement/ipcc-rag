@@ -150,10 +150,12 @@ function AskView() {
         )}
 
         {loading && (
-          <section className="loading" aria-live="polite">
+          <section className="loading">
             <p className="asked">{asked}</p>
-            <div className="progress"><span /></div>
-            <p className="muted">Searching the reports and checking sources. This usually takes 10 to 30 seconds.</p>
+            <LoadingSteps />
+            <div className="skeleton" aria-hidden="true">
+              <span /><span /><span /><span />
+            </div>
           </section>
         )}
 
@@ -313,8 +315,11 @@ const clean = (t: string) => t.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\
 const cleanContext = (c: string) => clean(c).replace(/^IPCC AR6 (SYR|WGI{1,3})\s*>\s*/, "");
 
 function Passages({ items, highlight, compact }: { items: Passage[]; highlight?: string | null; compact?: boolean }) {
+  const [zoom, setZoom] = useState<Zoom | null>(null);
   if (!items.length) return <p className="muted">No passages found.</p>;
   return (
+    <>
+    {zoom && <Lightbox {...zoom} onClose={() => setZoom(null)} />}
     <ol className={`passages ${compact ? "compact" : ""}`}>
       {items.map((raw, i) => {
         const p = { ...raw, text: clean(raw.text) };
@@ -329,9 +334,11 @@ function Passages({ items, highlight, compact }: { items: Passage[]; highlight?:
           </div>
           {p.context && <p className="context">{cleanContext(p.context)}</p>}
           {p.kind === "figure" && p.figure_id && (
-            <a href={figureImage(p.figure_id)} target="_blank" rel="noreferrer" className="thumb-link">
+            <button type="button" className="thumb-link zoomable" title="Enlarge"
+                    onClick={() => setZoom({ src: figureImage(p.figure_id!), alt: p.context ?? "Figure",
+                                             caption: [p.report, p.page_printed && `p. ${p.page_printed}`].filter(Boolean).join(" · ") })}>
               <img className="thumb" src={figureImage(p.figure_id)} alt={p.context ?? "Figure"} loading="lazy" />
-            </a>
+            </button>
           )}
           <details>
             <summary>{p.text.slice(0, compact ? 160 : 260)}{p.text.length > (compact ? 160 : 260) ? "…" : ""}</summary>
@@ -341,20 +348,25 @@ function Passages({ items, highlight, compact }: { items: Passage[]; highlight?:
         );
       })}
     </ol>
+    </>
   );
 }
 
 function Figures({ items }: { items: Figure[] }) {
+  const [zoom, setZoom] = useState<Zoom | null>(null);
   return (
     <section className="figures">
+      {zoom && <Lightbox {...zoom} onClose={() => setZoom(null)} />}
       {items.map((f) => {
         const caption = f.caption ? clean(f.caption) : "";
         return (
           <figure key={f.figure_id} className={`figure ${f.report ?? ""}`}>
             {f.images.map((src, i) => (
-              <a key={i} href={apiUrl(src)} target="_blank" rel="noreferrer" title="Open full size">
+              <button key={i} type="button" className="zoomable" title="Enlarge"
+                      onClick={() => setZoom({ src: apiUrl(src), alt: f.label ?? "Figure",
+                                               caption: [f.report, f.label, f.page_printed && `p. ${f.page_printed}`].filter(Boolean).join(" · ") })}>
                 <img src={apiUrl(src)} alt={f.label ?? "Figure"} loading="lazy" />
-              </a>
+              </button>
             ))}
             <figcaption>
               <span className="figure-label">
@@ -447,6 +459,61 @@ function SendIcon() {
     <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
       <path d="M12 19V5M5 12l7-7 7 7" />
     </svg>
+  );
+}
+
+/* ---------- Loading + image zoom ---------- */
+
+const STEPS = ["Searching the reports", "Reading the most relevant passages", "Checking every citation"];
+
+function LoadingSteps() {
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setStep((s) => Math.min(s + 1, STEPS.length - 1)), 4000);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <ol className="steps" aria-live="polite">
+      {STEPS.map((label, i) => (
+        <li key={label} className={i < step ? "done" : i === step ? "active" : ""}>
+          <span className="dot" aria-hidden="true" />
+          {label}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+type Zoom = { src: string; alt: string; caption?: string };
+
+/** Full-window view of a figure: Escape, the close button or a click outside the image closes it;
+ *  a click on the image switches between "fit to window" and full size. */
+function Lightbox({ src, alt, caption, onClose }: Zoom & { onClose: () => void }) {
+  const [full, setFull] = useState(false);
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", onKey);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    close.current?.focus();
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+    };
+  }, [onClose]);
+  return (
+    <div className="lightbox" role="dialog" aria-modal="true" aria-label={alt} onClick={onClose}>
+      <button ref={close} type="button" className="lightbox-close" aria-label="Close" onClick={onClose}>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+          <path d="M6 6l12 12M18 6L6 18" />
+        </svg>
+      </button>
+      <div className={`lightbox-stage ${full ? "full" : ""}`} onClick={(e) => e.stopPropagation()}>
+        <img src={src} alt={alt} onClick={() => setFull((f) => !f)} title={full ? "Fit to window" : "Full size"} />
+      </div>
+      {caption && <p className="lightbox-caption" onClick={(e) => e.stopPropagation()}>{caption}</p>}
+    </div>
   );
 }
 
