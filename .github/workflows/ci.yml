@@ -71,9 +71,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The whole history (small repo). The gitleaks CLI image instead of gitleaks-action, which fails on
+      # the first push of a branch (no "before" commit) and needs a license for organisation accounts.
+      - name: Secrets in the git history
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 git /repo --no-banner --redact
 
   # Pull requests only: on main, deploy.yml builds, scans and pushes the production images itself.
   images:

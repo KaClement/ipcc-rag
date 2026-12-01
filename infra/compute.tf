@@ -99,7 +99,7 @@ resource "aws_autoscaling_group" "app" {
   name                      = var.project
   min_size                  = 0 # set desired capacity to 0 to stop paying for the instance
   max_size                  = 1
-  desired_capacity          = 1
+  desired_capacity          = var.initial_desired_capacity
   vpc_zone_identifier       = [data.aws_subnet.app.id] # the data volume lives in this AZ
   health_check_type         = "EC2"
   health_check_grace_period = 300

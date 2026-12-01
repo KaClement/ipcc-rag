@@ -21,6 +21,11 @@ merge to main ─► ci.yml (tests, scans) ─► build arm64 images ─► Triv
 ## First setup (once)
 
 Needs: Terraform ≥ 1.9, the AWS CLI logged in with an admin profile, the repository pushed to GitHub.
+With `aws login` profiles (`login_session` in `~/.aws/config`), Terraform's S3 backend cannot read the
+session: export temporary credentials in the shell first.
+```bash
+eval "$(aws configure export-credentials --profile default --format env)"; export AWS_REGION=eu-central-1
+```
 
 1. **State bucket**
    ```bash
@@ -31,7 +36,7 @@ Needs: Terraform ≥ 1.9, the AWS CLI logged in with an admin profile, the repos
    cp infra/terraform.tfvars.example infra/terraform.tfvars      # set github_repository, alert_email
    terraform -chdir=infra init -backend-config="bucket=$(terraform -chdir=infra/bootstrap output -raw state_bucket)" \
                                -backend-config="region=eu-central-1"
-   terraform -chdir=infra apply
+   terraform -chdir=infra apply -var initial_desired_capacity=0    # everything except a running instance
    ```
    If the account already has a GitHub OIDC provider, add `create_github_oidc_provider = false`.
 3. **Anthropic API key** (typed at a prompt, so it stays out of the shell history and the Terraform state)
@@ -51,7 +56,12 @@ Needs: Terraform ≥ 1.9, the AWS CLI logged in with an admin profile, the repos
    - *Settings → Branches*: protect `main` (pull request required; required checks `backend`, `frontend`,
      `config`, `secrets`, `images`).
    - *Settings → Actions → General*: "Require approval for all outside collaborators" for fork pull requests.
-6. **First deploy**: merge to `main`, or run the `deploy` workflow by hand. The app is at
+6. **Start the instance**
+   ```bash
+   aws autoscaling set-desired-capacity --auto-scaling-group-name ipcc-rag --desired-capacity 1
+   ```
+   Its first boot (about 3 minutes) installs Docker and mounts the data volume, then waits for a release.
+7. **First deploy**: merge to `main`, or run the `deploy` workflow by hand. The app is at
    `terraform -chdir=infra output -raw url`. The first boot of the instance installs Docker and waits for
    this deploy; the first deploy also restores the database (a few minutes).
 

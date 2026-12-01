@@ -37,6 +37,12 @@ variable "instance_types" {
   default     = ["t4g.medium"]
 }
 
+variable "initial_desired_capacity" {
+  description = "Instances when the group is created (0: create everything, start no instance yet). Afterwards start/stop with `aws autoscaling set-desired-capacity`; Terraform ignores later changes."
+  type        = number
+  default     = 1
+}
+
 variable "root_volume_gb" {
   description = "Root disk: OS and docker images (the backend image is about 3.5 GB)"
   type        = number
