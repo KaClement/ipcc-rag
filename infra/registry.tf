@@ -26,8 +26,8 @@ resource "aws_ecr_lifecycle_policy" "app" {
       },
       {
         rulePriority = 2
-        description  = "Keep the last 5 images (current + 4 rollback targets)"
-        selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 5 }
+        description  = "Keep the last 3 images (current + 2 rollback targets)"
+        selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 3 }
         action       = { type = "expire" }
       },
     ]

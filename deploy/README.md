@@ -2,8 +2,9 @@
 
 One Graviton spot instance (t4g.medium, eu-central-1c) runs the whole stack with docker compose: nginx +
 web app on port 80, the API, Postgres and Redis. Images are built by GitHub Actions and stored in ECR.
-Expected cost: about **$21/month** (spot instance ~$13-15, 30 GB of disk ~$3, Elastic IP ~$3.65,
-ECR ~$1), before the Anthropic API.
+Expected cost: about **$19-20/month** (spot t4g.medium ~$13-15, 20 GB of disk ~$1.90, Elastic IP $3.65,
+ECR under $1), before the Anthropic API. t4g.medium is the cheapest 4 GB spot type in the region; 4 GB is
+the floor because the API keeps the e5-large embedding model in memory (about 1.3 GB).
 
 ```
 merge to main ─► ci.yml (tests, scans) ─► build arm64 images ─► Trivy ─► push to ECR ─► SSM: deploy.sh <tag>

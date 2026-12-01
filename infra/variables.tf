@@ -44,15 +44,15 @@ variable "initial_desired_capacity" {
 }
 
 variable "root_volume_gb" {
-  description = "Root disk: OS and docker images (the backend image is about 3.5 GB)"
+  description = "Root disk: OS, 2 GB swap, docker images (backend about 3.5 GB; a release is pulled before the previous one is pruned)"
   type        = number
-  default     = 20
+  default     = 16
 }
 
 variable "data_volume_gb" {
-  description = "Data disk kept across instance replacements: Postgres, Redis, figure images"
+  description = "Data disk kept across instance replacements: Postgres, Redis, figure images (0.75 GB today; gp3 can grow later, never shrink)"
   type        = number
-  default     = 10
+  default     = 4
 }
 
 variable "compose_version" {
@@ -70,5 +70,5 @@ variable "alert_email" {
 variable "monthly_budget_usd" {
   description = "Monthly budget in USD, before credits (alerts at 80% actual and 100% forecast)"
   type        = number
-  default     = 30
+  default     = 15
 }
