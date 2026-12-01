@@ -59,7 +59,7 @@ jobs:
       - name: Image vulnerabilities (fail on fixable HIGH/CRITICAL)
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" image \
-            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
             "${{ steps.ecr.outputs.registry }}/ipcc-rag-${{ matrix.service }}:$IMAGE_TAG"
       - name: Push the scanned image
         run: docker push "${{ steps.ecr.outputs.registry }}/ipcc-rag-${{ matrix.service }}:$IMAGE_TAG"

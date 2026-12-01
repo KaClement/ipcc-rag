@@ -20,8 +20,14 @@ RUN mkdir -p /opt/hf && if [ "$BAKE_MODEL" = "1" ]; then \
     fi
 
 FROM python:${PYTHON}-slim AS runtime
+# OS security fixes released after the base image (picked up by the weekly no-cache rebuild)
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 10001 app
 COPY --from=deps /opt/venv /opt/venv
+# pip is not needed at runtime, and its bundled copies of urllib3, msgpack and setuptools are flagged
+# by the image scan: remove it from the venv and from the system Python
+RUN /opt/venv/bin/python -m pip uninstall -y -q pip && python -m pip uninstall -y -q pip \
+    && rm -rf /usr/local/lib/python*/ensurepip
 COPY --from=model --chown=app /opt/hf /opt/hf
 ENV PATH=/opt/venv/bin:$PATH HF_HOME=/opt/hf HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1 \
     IPCC_THREADS=2 IPCC_FIGURES_DIR=/data/figures

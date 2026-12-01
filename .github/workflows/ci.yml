@@ -51,7 +51,7 @@ jobs:
         run: |
           docker run --rm --add-host backend:127.0.0.1 \
             -v "$PWD/frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
-            nginxinc/nginx-unprivileged:1.27-alpine nginx -t
+            nginxinc/nginx-unprivileged:1.31-alpine nginx -t
       - name: Compose files
         env:              # placeholders: only the file structure is checked
           ANTHROPIC_API_KEY: x
@@ -99,4 +99,4 @@ jobs:
       - name: Image vulnerabilities (fail on fixable HIGH/CRITICAL)
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" image \
-            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 ipcc-${{ matrix.service }}:ci
+            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 ipcc-${{ matrix.service }}:ci
