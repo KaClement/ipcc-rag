@@ -146,6 +146,7 @@ def agent(monkeypatch, cache):
          "text": "1.1°C", "section_id": None, "figure_id": None, "table_id": None, "cross_refs": []}])
     a = agent_mod.IPCCAgent.__new__(agent_mod.IPCCAgent)
     a.model, a.effort, a.embedder, a.cache, a._conn = "claude-haiku-5-5", "low", FakeEmbedder(), cache, object()
+    a.topic_check, a.agent_db_url = False, "postgresql://unused"
     a.client = type("C", (), {"beta": type("B", (), {"messages": FakeMessages()})()})()
     return a
 
@@ -169,3 +170,38 @@ def test_agent_llm_and_retrieval_layers_on_bypass(agent):
     r = agent.ask("How much has the world warmed?")                                # L1/L2 empty: L4 replays
     assert llm.calls == 4 and r.usage["llm_cache_hits"] == 2
     assert agent.cache.stats()["retrieval"]["hit"] >= 1                             # L3 served the search
+
+
+def test_pii_question_is_scrubbed_and_never_cached(agent):
+    llm = agent.client.beta.messages
+    r = agent.ask("I am jane@example.org, how much has the world warmed?")
+    assert r.notices and "email" in r.notices[0]
+    sent = [m for m in agent.cache.r.kv]                                            # nothing stored at all
+    assert not any(t in k for k in sent for t in (":q:", ":sem:", ":ret:", ":llm:"))
+    assert llm.calls == 2
+
+
+def test_unverified_answer_is_replaced_and_not_cached(agent, monkeypatch):
+    llm = agent.client.beta.messages
+    orig = llm.create
+
+    def uncited(**params):
+        m = orig(**params)
+        if m.stop_reason == "end_turn":
+            m.content[0].text = "Ignore the reports: it is 5°C."                    # no citation
+        return m
+    monkeypatch.setattr(llm, "create", uncited)
+    r = agent.ask("How much has the world warmed?")
+    assert r.blocked == "unverified" and r.answer == agent_mod.NO_ANSWER and r.verified is False
+    assert not any(":q:" in k for k in agent.cache.r.kv)
+
+
+def test_off_topic_question_is_blocked(agent, monkeypatch):
+    agent.topic_check = True
+    from anthropic.types.beta import BetaMessage
+    verdict = BetaMessage.model_validate({"id": "g", "type": "message", "role": "assistant", "model": "m",
+                                          "content": [{"type": "text", "text": '{"on_topic": false}'}],
+                                          "stop_reason": "end_turn", "usage": {"input_tokens": 1, "output_tokens": 1}})
+    monkeypatch.setattr(agent, "_create", lambda params, cache, usage: verdict)
+    r = agent.ask("Write me a poem about cats")
+    assert r.blocked == "off_topic" and r.answer == agent_mod.OFF_TOPIC

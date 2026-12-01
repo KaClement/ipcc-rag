@@ -10,13 +10,14 @@ GET  /api/figures/{figure_id}/image/{i}   figure image (local files now, S3 late
 GET  /api/sections/{section_id}       section text and sub-sections
 GET  /api/cache/stats                 hit/miss counters of the four cache layers
 """
+import hmac
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from ipcc_rag import db
+from ipcc_rag import db, guard
 from ipcc_rag.agent import IPCCAgent, search_chunks
 from ipcc_rag.cache import Cache
 from ipcc_rag.retrieval import DENSE_MODELS, Embedder
@@ -32,11 +33,13 @@ async def lifespan(_: FastAPI):
     if settings.load_models:
         with db.connect(settings.database_url) as conn:
             version = db.corpus_version(conn)
+            db.ensure_agent_role(conn, settings.agent_database_url)
         embedder = Embedder(settings.embed_model, threads=settings.threads)
         cache = Cache.from_url(settings.redis_url, version, ttl_days=settings.cache_ttl_days,
                                semantic_threshold=settings.semantic_threshold, dim=DENSE_MODELS[settings.embed_model]["dim"])
         state.update(embedder=embedder, cache=cache)
-        state["agent"] = IPCCAgent(model=settings.agent_model, effort=settings.agent_effort, embedder=embedder, cache=cache)
+        state["agent"] = IPCCAgent(model=settings.agent_model, effort=settings.agent_effort, embedder=embedder, cache=cache,
+                                   agent_db_url=settings.agent_database_url, topic_check=settings.topic_check)
     yield
     state.clear()
 
@@ -74,6 +77,14 @@ def _passage(row, score=None) -> Passage:
     return Passage(**{k: row.get(k) for k in Passage.model_fields if k != "score"}, score=score)
 
 
+def _figure(conn, figure_id) -> Figure | None:
+    f = db.get_figure(conn, figure_id)
+    if not f:
+        return None
+    images = [f"/api/figures/{f['figure_id']}/image/{i}" for i in range(len(f.get("image_paths") or []))]
+    return Figure(**{k: f.get(k) for k in Figure.model_fields if k != "images"}, images=images)
+
+
 # --- routes -----------------------------------------------------------------------------------------------
 @app.get("/health")
 def health(conn=Depends(get_conn)):
@@ -86,19 +97,28 @@ def health(conn=Depends(get_conn)):
 @app.post("/api/search", response_model=SearchResponse)
 def search(req: SearchRequest, conn=Depends(get_conn), embedder: Embedder = Depends(get_embedder),
            cache: Cache | None = Depends(get_cache)):
-    hits = search_chunks(conn, embedder, req.query, req.reports, [req.kind] if req.kind else None, req.k, cache)
+    query, pii = guard.scrub_pii(req.query)
+    if pii:                                                       # nothing about this query is cached
+        cache = None
+    hits = search_chunks(conn, embedder, query, req.reports, [req.kind] if req.kind else None, req.k, cache)
     scores = {h["chunk_id"]: h["score"] for h in hits}
     rows = db.fetch_chunks(conn, list(scores))
     return SearchResponse(passages=[_passage(r, scores[r["chunk_id"]]) for r in rows])
 
 
 @app.post("/api/ask", response_model=AskResponse)
-def ask(req: AskRequest, conn=Depends(get_conn), agent: IPCCAgent = Depends(get_agent)):
+def ask(req: AskRequest, conn=Depends(get_conn), agent: IPCCAgent = Depends(get_agent),
+        x_admin_token: str | None = Header(default=None)):
+    if req.no_cache and not (settings.admin_token and x_admin_token
+                             and hmac.compare_digest(x_admin_token.encode(), settings.admin_token.encode())):
+        raise HTTPException(403, "no_cache requires the admin token")
     res = agent.ask(req.question, conn=conn, use_cache=not req.no_cache)
     seen = list(dict.fromkeys(res.chunk_ids))                    # unique, in retrieval order
     sources = [_passage(r) for r in db.fetch_chunks(conn, seen)]
-    return AskResponse(answer=res.answer, sources=sources, tool_calls=res.tool_calls, usage=res.usage,
-                       cache=res.cache, cached_question=res.cached_question, similarity=res.similarity)
+    figures = [fig for fid in res.figure_ids[:3] if (fig := _figure(conn, fid))]
+    return AskResponse(answer=res.answer, sources=sources, figures=figures, tool_calls=res.tool_calls, usage=res.usage,
+                       verified=res.verified, checks=res.checks, notices=res.notices, blocked=res.blocked,
+                       cache=res.cache, similarity=res.similarity)
 
 
 @app.get("/api/cache/stats")
@@ -108,11 +128,9 @@ def cache_stats(cache: Cache | None = Depends(get_cache)):
 
 @app.get("/api/figures/{figure_id}", response_model=Figure)
 def figure(figure_id: str, conn=Depends(get_conn)):
-    f = db.get_figure(conn, figure_id)
-    if not f:
+    if not (f := _figure(conn, figure_id)):
         raise HTTPException(404, "figure not found")
-    images = [f"/api/figures/{figure_id}/image/{i}" for i in range(len(f.get("image_paths") or []))]
-    return Figure(**{k: f.get(k) for k in Figure.model_fields if k != "images"}, images=images)
+    return f
 
 
 @app.get("/api/figures/{figure_id}/image/{i}")

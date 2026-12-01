@@ -1,14 +1,18 @@
 """Postgres access for IPCC_RAG: dense search (pgvector HNSW) and navigation tools.
 
 Connection: IPCC_DATABASE_URL, default = the local docker-compose database.
+The agent's free-form SQL (run_sql) uses a separate role, IPCC_AGENT_DATABASE_URL: SELECT on a few tables only.
 """
 import os
 import re
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
 DEFAULT_URL = "postgresql://ipcc:ipcc@localhost:5433/ipcc"
+DEFAULT_AGENT_URL = "postgresql://ipcc_agent:ipcc_agent@localhost:5433/ipcc"
+AGENT_TABLES = ("documents", "sections", "figures", "tables", "table_cells", "chunks")
 CHUNK_COLS = ("chunk_id, doc_id, report, kind, section_id, figure_id, table_id, page_start, page_end, "
               "page_printed, context, text, confidence_terms, figure_ids, table_ids, cross_refs")
 
@@ -133,16 +137,45 @@ def follow_ref(conn, ref, default_report="SYR"):
     return {"type": "section", **get_section(conn, row["section_id"])}
 
 
-def run_sql(conn, sql, max_rows=50, timeout_ms=5000):
-    """Read-only SQL for the agent (tables, table_cells, figures, ...): READ ONLY transaction + timeout."""
+def ensure_agent_role(conn, agent_url=None):
+    """Create or update the agent's role (idempotent; needs an admin connection): login, no superuser, read-only
+    by default, 5 s statement timeout, SELECT on AGENT_TABLES only. The password comes from agent_url."""
+    from psycopg import sql
+    info = conninfo_to_dict(agent_url or os.environ.get("IPCC_AGENT_DATABASE_URL", DEFAULT_AGENT_URL))
+    role, password = sql.Identifier(info["user"]), sql.Literal(info.get("password") or "")
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (info["user"],))
+        verb = "ALTER" if cur.fetchone() else "CREATE"
+        cur.execute(sql.SQL(verb + " ROLE {} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+                            " CONNECTION LIMIT 10 PASSWORD {}").format(role, password))
+        cur.execute(sql.SQL("ALTER ROLE {} SET default_transaction_read_only = on").format(role))
+        cur.execute(sql.SQL("ALTER ROLE {} SET statement_timeout = '5s'").format(role))
+        cur.execute(sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {}").format(role))
+        cur.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(role))
+        cur.execute(sql.SQL("GRANT SELECT ON {} TO {}").format(
+            sql.SQL(", ").join(sql.Identifier(t) for t in AGENT_TABLES), role))
+
+
+def run_sql(agent_url, sql, max_rows=50, timeout_ms=5000):
+    """The agent's free-form SQL. Defences, each sufficient against writes on its own:
+    a role with SELECT on AGENT_TABLES only (ensure_agent_role), a READ ONLY transaction, and a prepared
+    statement, which Postgres refuses to run with more than one command (so no '...; COMMIT; DROP ...').
+    It also refuses to run as a superuser, in case the agent URL is misconfigured."""
     if not re.match(r"^\s*(SELECT|WITH)\b", sql, re.I):
         return {"error": "only SELECT queries are allowed"}
-    with psycopg.connect(conn.info.dsn, password=conn.info.password, row_factory=dict_row) as ro:
+    try:
+        ro = psycopg.connect(agent_url, row_factory=dict_row, connect_timeout=5)
+    except psycopg.Error as e:
+        return {"error": f"sql tool unavailable: {type(e).__name__}"}
+    with ro:
         with ro.cursor() as cur:
             cur.execute("SET TRANSACTION READ ONLY")
             cur.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+            cur.execute("SELECT current_setting('is_superuser') = 'on' AS su")
+            if cur.fetchone()["su"]:
+                return {"error": "sql tool misconfigured: refusing to run as a superuser"}
             try:
-                cur.execute(sql)
+                cur.execute(sql, prepare=True)
                 rows = cur.fetchmany(max_rows)
             except psycopg.Error as e:
                 return {"error": str(e).strip()}

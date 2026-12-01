@@ -19,23 +19,30 @@ import anthropic
 from anthropic import beta_tool
 from anthropic.types.beta import BetaMessage
 
-from . import db
+from . import db, guard
 from .cache import Cache
 from .retrieval import Embedder
 
-MODEL = "claude-opus-5-5"
+MODEL = "claude-haiku-5-5"
 SYSTEM = """You answer questions about the IPCC Sixth Assessment Report (AR6): the Synthesis Report (SYR) and the \
 Working Group reports (WGI physical science, WGII impacts/adaptation/vulnerability, WGIII mitigation).
 
 How to work:
-- Use the tools; answer only from what they return. If the reports don't cover the question, say so.
+- Answer only from what the tools return, never from your own background knowledge. If the reports don't cover \
+the question, say so.
 - Start with `search`. Summaries (SYR, SPM, TS) give the assessed headline findings; chapters give detail and numbers.
 - Follow references such as {WGI SPM A.1} or "Section 3.3.1" with `follow_ref` when the detail matters.
-- For figures use `get_figure`; for tables `get_table` (or `run_sql` on table_cells for precise values).
+- For tables use `get_table` (or `run_sql` on table_cells for precise values).
 - Keep IPCC calibrated language exactly (e.g. *high confidence*, *very likely*) and give numbers with units and ranges.
 
-Answer format:
-- Lead with the direct answer, then the supporting findings. Be concise.
+Figures:
+- Every figure you open with `get_figure` is displayed to the reader below your answer. When a figure shows what \
+the question asks about (or the reader asks for one), open the one or two most relevant figures; don't open \
+figures you would not want shown.
+
+Answer format (the reader wants a short answer):
+- At most about 120 words. Start with a one- or two-sentence direct answer, then at most three short bullets with \
+the key supporting numbers. No headings, no background the question did not ask for.
 - Cite every finding inline as [report, location, p. printed page], e.g. [WGI, SPM A.1, p. 4] or [SYR, Figure SPM.1, p. 7].
 """
 
@@ -46,10 +53,22 @@ class Result:
     contexts: list = field(default_factory=list)       # text returned by tools (for faithfulness checks)
     chunk_ids: list = field(default_factory=list)      # chunks returned by search
     tool_calls: list = field(default_factory=list)
+    figure_ids: list = field(default_factory=list)     # figures opened with get_figure (shown below the answer)
     usage: dict = field(default_factory=dict)
     cache: str | None = None                            # "exact" | "semantic" when served from L1 / L2
     cached_question: str | None = None                  # the past question whose answer was reused
     similarity: float | None = None                     # L2 cosine similarity
+    verified: bool | None = None                        # answer passed the citation check (guard.verify_answer)
+    checks: dict = field(default_factory=dict)          # {"citations": n, "supported": k, "unsupported": [...]}
+    notices: list = field(default_factory=list)         # messages for the reader (personal data removed, ...)
+    blocked: str | None = None                          # "off_topic" | "unverified" when no answer is shown
+
+
+NO_ANSWER = ("I could not find a well-supported answer to this question in the AR6 reports. "
+             "Try rephrasing it, or use Search passages to look at the reports directly.")
+OFF_TOPIC = ("This service only answers questions about the IPCC Sixth Assessment Report: climate science, "
+             "impacts, adaptation and mitigation. Please ask a question on those topics.")
+PII_NOTICE = "Personal data ({kinds}) was removed from your question before processing. It was not stored."
 
 
 def search_chunks(conn, embedder: Embedder, query, reports=None, kinds=None, k=8, cache: Cache | None = None):
@@ -72,10 +91,13 @@ class IPCCAgent:
     """One instance per process. Scripts use its own connection; the API passes one connection per request."""
 
     def __init__(self, model=MODEL, embed_model="e5-large", cache_dir=None, effort="medium",
-                 embedder: Embedder | None = None, conn=None, cache: Cache | None = None):
+                 embedder: Embedder | None = None, conn=None, cache: Cache | None = None,
+                 agent_db_url: str | None = None, topic_check: bool = True):
         self.client = anthropic.Anthropic()
         self.cache = cache
         self._conn = conn
+        self.agent_db_url = agent_db_url or os.environ.get("IPCC_AGENT_DATABASE_URL", db.DEFAULT_AGENT_URL)
+        self.topic_check = topic_check
         threads = int(os.environ.get("IPCC_THREADS", 4))
         self.embedder = embedder or Embedder(embed_model, cache_dir, threads=threads)
         self.model, self.effort = model, effort
@@ -84,6 +106,10 @@ class IPCCAgent:
     def conn(self):
         if self._conn is None:
             self._conn = db.connect()
+            try:                                             # scripts: make sure run_sql has its role
+                db.ensure_agent_role(self._conn, self.agent_db_url)
+            except Exception:
+                pass
         return self._conn
 
     def _tools(self, trace: Result, conn, cache: Cache | None):
@@ -139,6 +165,8 @@ class IPCCAgent:
             keep = ("figure_id", "report", "label", "caption", "page_printed", "figure_type", "description",
                     "key_findings", "scenarios", "regions", "variables", "time_period", "image_paths")
             out = _short({k: f[k] for k in keep if k in f}, 4000) if f else {"error": "figure not found"}
+            if f and f["figure_id"] not in trace.figure_ids:
+                trace.figure_ids.append(f["figure_id"])
             return record("get_figure", {"figure_id": figure_id, "report": report, "number": number}, out)
 
         @beta_tool
@@ -176,30 +204,54 @@ class IPCCAgent:
             Args:
                 sql: a single SELECT statement (max 50 rows returned).
             """
-            return record("run_sql", {"sql": sql}, db.run_sql(conn, sql))
+            return record("run_sql", {"sql": sql}, db.run_sql(self.agent_db_url, sql))
 
         return [search, get_section, get_figure, get_table, follow_ref, run_sql]
 
     def ask(self, question, max_iterations=10, conn=None, use_cache=True):
-        cache = self.cache if use_cache else None
+        """Scrub personal data -> answer caches -> on-topic check -> agent -> citation check -> cache.
+        A question that contained personal data skips every cache layer (nothing about it is stored)."""
+        question, pii = guard.scrub_pii(question)
+        notices = [PII_NOTICE.format(kinds=", ".join(k.lower() for k in pii))] if pii else []
+        cache = self.cache if use_cache and not pii else None
         qvec = None
         if cache:
-            if (hit := cache.get_answer(question, self.model)) is not None:
+            if (hit := cache.get_answer(question, self.model)) is not None and hit.get("verified"):
                 return self._from_cache(hit, "exact")
             qvec = self.embedder.queries([question])[0]
-            if (hit := cache.get_similar_answer(question, qvec, self.model)) is not None:
+            if (hit := cache.get_similar_answer(question, qvec, self.model)) is not None and hit.get("verified"):
                 return self._from_cache(hit, "semantic")
 
+        if self.topic_check and not self._on_topic(question, cache):
+            return Result(answer=OFF_TOPIC, notices=notices, blocked="off_topic", verified=False)
+
         trace = self._run(question, max_iterations, conn or self.conn, cache)
-        if cache and trace.answer and not trace.answer.startswith("[declined"):
+        v = guard.verify_answer(trace.answer, trace.contexts)
+        trace.verified, trace.notices = v.ok, notices
+        trace.checks = {"citations": v.citations, "supported": v.supported, "unsupported": v.unsupported}
+        if not v.ok:
+            trace.answer, trace.blocked, trace.figure_ids = NO_ANSWER, "unverified", []
+        elif cache:
             cache.put_answer(question, self.model, {"answer": trace.answer, "chunk_ids": trace.chunk_ids,
-                                                    "tool_calls": trace.tool_calls, "usage": trace.usage}, qvec)
+                                                    "figure_ids": trace.figure_ids, "tool_calls": trace.tool_calls,
+                                                    "usage": trace.usage, "checks": trace.checks,
+                                                    "verified": True}, qvec)
         return trace
+
+    def _on_topic(self, question, cache: Cache | None) -> bool:
+        """Cheap screen before the agent runs (fails open: an error here never blocks a question)."""
+        usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "llm_cache_hits": 0}
+        try:
+            verdict = guard.parse_topic(self._create(guard.topic_params(question), cache, usage))
+        except anthropic.APIError:
+            return True
+        return verdict is not False
 
     @staticmethod
     def _from_cache(hit, layer):
-        return Result(answer=hit["answer"], chunk_ids=hit.get("chunk_ids", []), tool_calls=hit.get("tool_calls", []),
-                      usage={}, cache=layer, cached_question=hit.get("question"), similarity=hit.get("similarity"))
+        return Result(answer=hit["answer"], chunk_ids=hit.get("chunk_ids", []), figure_ids=hit.get("figure_ids", []),
+                      tool_calls=hit.get("tool_calls", []), usage={}, cache=layer, cached_question=hit.get("question"),
+                      similarity=hit.get("similarity"), verified=True, checks=hit.get("checks", {}))
 
     def _create(self, params, cache: Cache | None, usage):
         """One Claude call through the L4 cache."""

@@ -81,3 +81,11 @@ def test_models_not_loaded_returns_503():
         assert r.status_code == 503
     finally:
         main.app.dependency_overrides = {}
+
+
+def test_no_cache_needs_admin_token(client, monkeypatch):
+    q = {"question": "How much has the world warmed?", "no_cache": True}
+    assert client.post("/api/ask", json=q).status_code == 403
+    monkeypatch.setattr(main, "settings", main.settings.__class__(admin_token="s3cret"))
+    assert client.post("/api/ask", json=q, headers={"X-Admin-Token": "wrong"}).status_code == 403
+    assert client.post("/api/ask", json=q, headers={"X-Admin-Token": "s3cret"}).status_code == 200

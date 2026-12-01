@@ -1,4 +1,5 @@
-# Local stack. Development credentials only (not secret).
+# Local stack. Development credentials only (not secret); override them in .env for any shared machine.
+# Postgres, Redis and the API listen on 127.0.0.1 only: the web app (nginx, :8080) is the public entry point.
 #   docker compose up -d ipcc-pg ipcc-redis      # database + cache (pipeline, notebooks, uvicorn --reload)
 #   docker compose --profile app up -d --build   # + API on :8000 and web app on :8080
 services:
@@ -10,7 +11,7 @@ services:
       POSTGRES_PASSWORD: ipcc
       POSTGRES_DB: ipcc
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - ipcc_pgdata:/var/lib/postgresql/data
     shm_size: 1g
@@ -24,12 +25,13 @@ services:
     image: redis:8                     # Redis 8 includes vector search (FT.*), used by the semantic cache
     container_name: ipcc-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - ipcc_redisdata:/data
-    command: ["redis-server", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru", "--save", "300", "10"]
+    command: ["redis-server", "--requirepass", "${IPCC_REDIS_PASSWORD:-ipcc-dev-redis}",
+              "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru", "--save", "300", "10"]
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${IPCC_REDIS_PASSWORD:-ipcc-dev-redis}", "--no-auth-warning", "ping"]
       interval: 5s
       retries: 10
 
@@ -38,14 +40,16 @@ services:
     build: ./backend
     environment:
       IPCC_DATABASE_URL: postgresql://ipcc:ipcc@ipcc-pg:5432/ipcc
-      IPCC_REDIS_URL: redis://ipcc-redis:6379/0
+      IPCC_AGENT_DATABASE_URL: postgresql://ipcc_agent:${IPCC_AGENT_DB_PASSWORD:-ipcc_agent}@ipcc-pg:5432/ipcc
+      IPCC_REDIS_URL: redis://:${IPCC_REDIS_PASSWORD:-ipcc-dev-redis}@ipcc-redis:6379/0
+      IPCC_ADMIN_TOKEN: ${IPCC_ADMIN_TOKEN:-}
       IPCC_CORS_ORIGINS: http://localhost:8080,http://localhost:5173
       IPCC_THREADS: "4"
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in .env}
     volumes:
       - ./output/figures:/data/figures:ro
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       ipcc-pg:
         condition: service_healthy

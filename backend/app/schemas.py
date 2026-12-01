@@ -33,16 +33,21 @@ class SearchResponse(BaseModel):
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=2, max_length=2000)
-    no_cache: bool = False                     # skip all four cache layers
+    no_cache: bool = False                     # skip all four cache layers (needs the X-Admin-Token header)
 
 
 class AskResponse(BaseModel):
     answer: str
     sources: list[Passage]
+    figures: list["Figure"] = []               # figures the agent opened, shown below the answer
     tool_calls: list[dict]
     usage: dict
+    verified: bool | None = None               # every shown answer passed the citation check
+    checks: dict = {}                          # {"citations": n, "supported": k, "unsupported": [...]}
+    notices: list[str] = []                    # e.g. personal data removed from the question
+    blocked: Literal["off_topic", "unverified"] | None = None
     cache: Literal["exact", "semantic"] | None = None
-    cached_question: str | None = None         # for a semantic hit: the past question that was answered
+    cached_question: str | None = None         # not exposed: another visitor's question
     similarity: float | None = None
 
 
@@ -58,3 +63,6 @@ class Figure(BaseModel):
     scenarios: list[str] | None = None
     regions: list[str] | None = None
     images: list[str] = []                    # URLs of the figure's images
+
+
+AskResponse.model_rebuild()
