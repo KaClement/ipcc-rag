@@ -98,26 +98,32 @@ function AskView() {
   return (
     <>
       <Hero
-        kicker="Sixth Assessment Report · AR6"
-        title="Ask the climate assessment"
-        lede="Questions are answered from the Synthesis Report and the three Working Group contributions, with a citation for every claim."
+        variant="ask"
+        kicker="Intergovernmental Panel on Climate Change · Sixth Assessment Report"
+        title="Ask the UN's climate science report"
+        lede="Get short, plain-language answers from the latest global review of climate science (2021–2023), with a link to the source page for every claim."
       >
-        <form onSubmit={submit} className="hero-form">
+        <form onSubmit={submit} className="ask-form">
           <label htmlFor="q" className="sr-only">Your question</label>
           <textarea
             id="q"
             value={question}
-            onChange={(e) => setQuestion(e.target.value)}
+            onChange={(e) => {
+              setQuestion(e.target.value);
+              e.target.style.height = "auto";
+              e.target.style.height = `${e.target.scrollHeight}px`;
+            }}
             onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && submit(e)}
-            placeholder="e.g. How will heatwaves change at 2 °C of global warming?"
-            rows={2}
+            placeholder="Ask anything about climate change…"
+            rows={1}
           />
-          <button type="submit" disabled={loading}>{loading ? "Researching…" : "Ask"}</button>
+          <button type="submit" disabled={loading || question.trim().length < 2} aria-label={loading ? "Researching" : "Ask"}>
+            {loading ? <span className="spinner" /> : <SendIcon />}
+          </button>
         </form>
         <p className="hero-hint">
-          Press Enter to ask · Shift + Enter for a new line · Please don't include personal information: emails,
-          phone numbers and similar details are removed automatically, and questions are processed by Anthropic's
-          Claude.
+          Enter to ask · Shift + Enter for a new line · Don't include personal information: it is removed
+          automatically, and questions are processed by Anthropic's Claude.
         </p>
       </Hero>
 
@@ -209,6 +215,7 @@ function SearchView({ initialReports }: { initialReports: Report[] }) {
   return (
     <>
       <Hero
+        variant="ask"
         kicker="Sixth Assessment Report · AR6"
         title="Search the reports"
         lede="Find the original passages, figures and tables, ranked by relevance to your query."
@@ -266,9 +273,9 @@ function SearchView({ initialReports }: { initialReports: Report[] }) {
 
 /* ---------- Shared pieces ---------- */
 
-function Hero({ kicker, title, lede, children }: { kicker: string; title: string; lede: string; children: ReactNode }) {
+function Hero({ kicker, title, lede, children, variant }: { kicker: string; title: string; lede: string; children: ReactNode; variant?: "ask" }) {
   return (
-    <section className="hero">
+    <section className={variant ? `hero hero-${variant}` : "hero"}>
       <div className="wrap hero-inner">
         <span className="hero-kicker">{kicker}</span>
         <h1>{title}</h1>
@@ -424,6 +431,14 @@ function BrandMark({ light }: { light?: boolean }) {
       <path d="M6 24c5-3 9-3 14 0s9 3 14 0" fill="none" stroke="var(--wgi)" strokeWidth="2.5" strokeLinecap="round" />
       <path d="M6 18c5-3 9-3 14 0s9 3 14 0" fill="none" stroke="var(--wgii)" strokeWidth="2.5" strokeLinecap="round" />
       <path d="M8 12c4-2.5 8-2.5 12 0s8 2.5 12 0" fill="none" stroke="var(--wgiii)" strokeWidth="2.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function SendIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 19V5M5 12l7-7 7 7" />
     </svg>
   );
 }

@@ -236,3 +236,30 @@ a { color: var(--link); }
   .hero-form { flex-direction: column; }
   .hero-form button { padding: 14px; }
 }
+
+/* ---------- Ask hero: compact, centered chat-style input ---------- */
+
+.hero-ask .hero-inner { padding-top: 34px; padding-bottom: 30px; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.hero-ask h1 { font-size: clamp(1.6rem, 3vw, 2.1rem); max-width: none; margin: 6px 0 8px; }
+.hero-ask .hero-lede { font-size: 0.98rem; margin: 0 0 22px; }
+.hero-ask .hero-hint { max-width: 720px; font-size: 0.76rem; }
+
+.ask-form {
+  width: 100%; max-width: 720px; display: flex; align-items: flex-end; gap: 8px; text-align: left;
+  background: #fff; border-radius: 16px; padding: 6px 6px 6px 18px; box-shadow: 0 8px 24px rgba(0, 0, 0, .16);
+  transition: box-shadow .15s;
+}
+.ask-form:focus-within { box-shadow: 0 0 0 3px rgba(169, 211, 238, .7), 0 8px 24px rgba(0, 0, 0, .16); }
+.ask-form textarea {
+  flex: 1; min-width: 0; border: none; outline: none; resize: none; background: transparent; color: var(--fg);
+  font: inherit; font-size: 1rem; line-height: 1.5; padding: 9px 0; max-height: 160px; overflow-y: auto;
+}
+.ask-form button {
+  flex: none; width: 40px; height: 40px; border: none; border-radius: 50%; display: grid; place-items: center;
+  background: var(--wgiii); color: #fff; transition: background .15s, opacity .15s;
+}
+.ask-form button:hover:not(:disabled) { background: #c96a28; }
+.ask-form button:disabled { opacity: .45; cursor: default; }
+.spinner { width: 16px; height: 16px; border: 2px solid rgba(255, 255, 255, .5); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.ask-form button[aria-label="Researching"] { opacity: 1; cursor: wait; }
