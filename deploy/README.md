@@ -52,8 +52,8 @@ eval "$(aws configure export-credentials --profile default --format env)"; expor
 5. **GitHub settings**
    - *Settings → Environments → New environment* `production`; *Deployment branches*: `main` only.
    - *Settings → Secrets and variables → Actions → Variables*: the values of
-     `terraform -chdir=infra output github_variables`, plus `TF_STATE_BUCKET` (the bootstrap bucket) and
-     optionally `ALERT_EMAIL`.
+     `terraform -chdir=infra output github_variables`, plus `TF_STATE_BUCKET` (the bootstrap bucket);
+     under *Secrets*, `ALERT_EMAIL` (a secret, because Actions logs of a public repository are public).
    - *Settings → Branches*: protect `main` (pull request required; required checks `backend`, `frontend`,
      `config`, `secrets`, `images`).
    - *Settings → Actions → General*: "Require approval for all outside collaborators" for fork pull requests.

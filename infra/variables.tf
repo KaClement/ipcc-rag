@@ -65,6 +65,7 @@ variable "alert_email" {
   description = "Email for the monthly budget alerts (empty: no budget)"
   type        = string
   default     = ""
+  sensitive   = true # kept out of plan output (public Actions logs)
 }
 
 variable "monthly_budget_usd" {

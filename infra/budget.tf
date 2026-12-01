@@ -1,6 +1,6 @@
 # Budget on gross cost (credits excluded), so the alerts show how fast the credits are being used.
 resource "aws_budgets_budget" "monthly" {
-  count        = var.alert_email == "" ? 0 : 1
+  count        = nonsensitive(var.alert_email) == "" ? 0 : 1
   name         = "${var.project}-monthly"
   budget_type  = "COST"
   limit_amount = tostring(var.monthly_budget_usd)
