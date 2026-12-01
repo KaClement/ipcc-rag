@@ -21,6 +21,14 @@ merge to main ─► ci.yml (tests, scans) ─► build x86_64 images ─► Tri
 | `infra/` | ECR, S3 bucket, secrets (SSM), GitHub OIDC roles, spot instance (auto scaling group of 1), data volume, Elastic IP, budget |
 | `deploy/compose.prod.yml` | the production stack (memory sized for 4 GB) |
 | `deploy/deploy.sh` | runs on the host: secrets → `.env`, pull, first-time data load, start, health check, rollback |
+| `deploy/edge/` | the host's shared Caddy (Compose project `edge`, `/opt/edge`): the only container publishing 80/443, one site file per app in `/opt/edge/sites/` |
+| `deploy/ipcc.caddy` | this app's site (`ipcc-frontend:8080` on the `edge` network), written to `/opt/edge/sites/ipcc.caddy` |
+
+**Shared host.** A second app, RCnum (repository RCnum-GrahRAG, `rcnum.clement-app.duckdns.org`), runs on the
+same instance with its own containers, images, secrets, bucket, Terraform and workflow. It only adds
+`/opt/edge/sites/rcnum.caddy` and its own policy on the instance role; this repository's deploy installs and
+starts the shared Caddy, and its boot script redeploys the apps in `hosted_apps` after this one. Bedrock's
+10 calls/min for Haiku 4.5 are shared: RCnum takes at most 6.
 | `scripts/seed_aws.sh` | uploads the local database dump and figures to S3 (restored on an empty data volume) |
 
 ## First setup (once)

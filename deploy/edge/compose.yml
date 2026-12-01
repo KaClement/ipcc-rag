@@ -1,0 +1,28 @@
+# Shared entry point of the host: the only container publishing ports (80, 443, 443/udp). Every app on the
+# host joins the external Docker network "edge" under a unique alias and drops its own site file in
+# /opt/edge/sites/<app>.caddy (hostname + reverse_proxy <alias>:<port>); its deploy script then reloads Caddy.
+# Installed and started by the AR6 Explorer deploy (deploy/deploy.sh); other apps only add a site file.
+#   docker compose -p edge -f /opt/edge/compose.yml up -d
+name: edge
+
+services:
+  caddy:
+    image: caddy:2.11-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"                   # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./sites:/etc/caddy/sites:ro
+      - /data/caddy:/data               # certificates survive instance replacement (Let's Encrypt rate limits)
+    networks: [edge]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]         # ports 80/443
+    mem_limit: 128m
+    restart: unless-stopped
+
+networks:
+  edge:
+    external: true                      # created by each app's deploy script (docker network create edge)

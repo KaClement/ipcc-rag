@@ -82,6 +82,12 @@ variable "compose_version" {
   default     = "v5.8.1"
 }
 
+variable "hosted_apps" {
+  description = "Other apps on this host, redeployed after this one when a new instance boots. Each one keeps its release in s3://<app>-<account id>/deploy/ and gives the instance role read access to that bucket (its own Terraform)."
+  type        = list(string)
+  default     = ["rcnum"]
+}
+
 variable "llm_provider" {
   description = "Where Claude runs: \"bedrock\" (instance role, no API key) or \"anthropic\" (SSM anthropic_api_key)"
   type        = string

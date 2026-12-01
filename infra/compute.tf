@@ -79,6 +79,7 @@ resource "aws_launch_template" "app" {
     eip_allocation_id = aws_eip.app.allocation_id
     compose_version   = var.compose_version
     compose_arch      = var.architecture == "arm64" ? "aarch64" : "x86_64"
+    hosted_apps       = join(" ", var.hosted_apps)
   }))
 
   tag_specifications {

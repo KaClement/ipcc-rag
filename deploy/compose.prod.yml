@@ -1,7 +1,8 @@
 # Production stack on the EC2 host (m7i-flex.large, 8 GB, shared with a second app later), started by deploy.sh with --env-file .env:
 # REGISTRY, IMAGE_TAG and the secrets from SSM Parameter Store. State lives on the data volume (/data).
-# Only Caddy is published (80/443): TLS once SITE_ADDRESS is a hostname (see Caddyfile), then nginx
-# (frontend), which proxies /api to the backend on the internal network.
+# Nothing here publishes a port: the shared Caddy of the host (deploy/edge, Compose project "edge") terminates
+# TLS for every app and reaches this one as ipcc-frontend:8080 on the external "edge" network; nginx (frontend)
+# then proxies /api to the backend on this project's own network.
 # Hardening: no privilege escalation in any container; Linux capabilities dropped where none are needed.
 name: ipcc
 
@@ -61,23 +62,14 @@ services:
   frontend:
     image: ${REGISTRY:?}/ipcc-rag-frontend:${IMAGE_TAG:?}
     depends_on: [backend]
+    networks:
+      default: {}
+      edge:
+        aliases: [ipcc-frontend]        # the name the shared Caddy uses (unique across the apps on the host)
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]                     # nginx-unprivileged: uid 101 on port 8080
     restart: unless-stopped
 
-  caddy:
-    image: caddy:2.11-alpine
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"                   # HTTP/3
-    environment:
-      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - /data/caddy:/data               # certificates survive instance replacement (Let's Encrypt rate limits)
-    depends_on: [frontend]
-    security_opt: ["no-new-privileges:true"]
-    cap_drop: [ALL]
-    cap_add: [NET_BIND_SERVICE]         # ports 80/443
-    restart: unless-stopped
+networks:
+  edge:
+    external: true                      # created by deploy.sh

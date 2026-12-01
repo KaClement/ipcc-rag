@@ -46,9 +46,27 @@ fi
 aws s3 sync --only-show-errors "s3://$BUCKET/seed/figures/" /data/figures/
 chmod -R a+rX /data/figures            # the umask above makes them root-only; the API runs as a non-root user
 
-mkdir -p /data/caddy
-# End-to-end check through Caddy: plain HTTP on the IP, or HTTPS (certificate included) with a domain
+# Shared entry point (deploy/edge): this app installs it; other apps on the host only add a site file.
+mkdir -p /data/caddy /opt/edge/sites
+chmod 755 /opt/edge /opt/edge/sites
+docker network create edge >/dev/null 2>&1 || true
+install -m 644 edge/compose.yml edge/Caddyfile /opt/edge/
 SITE=$(sed -n 's/^SITE_ADDRESS=//p' .env)
+sed "s|__SITE_ADDRESS__|${SITE:-:80}|" ipcc.caddy > /opt/edge/sites/ipcc.caddy
+chmod 644 /opt/edge/sites/ipcc.caddy
+edge() { docker compose -p edge -f /opt/edge/compose.yml "$@"; }
+# Start Caddy, or reload it so it reads the site files again (a reload keeps the old config if the new one fails)
+edge_up() {
+  edge up -d --remove-orphans || return 1
+  for _ in $(seq 1 15); do    # a just-started Caddy needs a moment before its admin endpoint answers
+    edge exec -T caddy caddy reload --config /etc/caddy/Caddyfile 2>/dev/null && return 0
+    sleep 2
+  done
+  echo "Caddy did not accept the site files" >&2
+  return 1
+}
+
+# End-to-end check through Caddy: plain HTTP on the IP, or HTTPS (certificate included) with a domain
 health() {
   case "${SITE:-:80}" in
     :*) curl -fsS --retry 10 --retry-delay 3 --retry-all-errors http://localhost/health >/dev/null ;;
@@ -58,12 +76,14 @@ health() {
 
 PREVIOUS=$(cat .current_tag 2>/dev/null || true)
 # The backend image has a healthcheck; loading the embedding model takes about a minute.
-if ! compose up -d --wait --wait-timeout 300 backend frontend caddy || ! health; then
+# --remove-orphans: removes the Caddy container of the releases from before the edge stack (cutover: AR6
+# Explorer is unreachable for a few seconds, between that removal and the edge Caddy taking over the ports)
+if ! compose up -d --wait --wait-timeout 300 --remove-orphans backend frontend || ! edge_up || ! health; then
   echo "release $TAG is not healthy" >&2
   compose logs --tail 50 backend >&2 || true
   if [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "$TAG" ]; then
     sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$PREVIOUS/" .env
-    compose up -d --wait --wait-timeout 300 backend frontend caddy || true
+    compose up -d --wait --wait-timeout 300 backend frontend || true
     echo "rolled back to $PREVIOUS" >&2
   fi
   exit 1

@@ -1,10 +1,9 @@
-# Public entry point on the host: TLS termination, then the web app (nginx: static files + /api proxy).
-# SITE_ADDRESS (SSM /ipcc-rag/site_address, via .env):
-#   ":80"                  plain HTTP on the IP address (no domain yet)
+# AR6 Explorer's site on the shared Caddy (deploy/edge). deploy.sh replaces __SITE_ADDRESS__ with SITE_ADDRESS
+# (SSM /ipcc-rag/site_address) and writes the result to /opt/edge/sites/ipcc.caddy:
+#   ":80"                  plain HTTP on the IP address (no domain yet; then no other app can have a site)
 #   "ipcc.example.dev"     automatic HTTPS: Let's Encrypt certificate (stored on the data volume),
 #                          HTTP -> HTTPS redirect, HSTS
-# A second app on this host gets its own site block with its own hostname.
-{$SITE_ADDRESS::80} {
+__SITE_ADDRESS__ {
 	encode zstd gzip
 	header {
 		# ignored by browsers over plain HTTP; enforces HTTPS once a domain is set
@@ -12,5 +11,5 @@
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
 		-Server
 	}
-	reverse_proxy frontend:8080
+	reverse_proxy ipcc-frontend:8080
 }

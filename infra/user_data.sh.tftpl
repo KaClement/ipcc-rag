@@ -64,3 +64,15 @@ if TAG=$(aws s3 cp s3://${bucket}/deploy/current - 2>/dev/null) && [ -n "$TAG" ]
   aws s3 cp --recursive --only-show-errors "s3://${bucket}/deploy/bundles/$TAG/" /opt/ipcc/
   bash /opt/ipcc/deploy.sh "$TAG"
 fi
+
+# Other apps sharing this host (after this one, which installs the shared Caddy). Each app keeps its own
+# bucket s3://<app>-<account id>/deploy/{current,bundles/<tag>/} and grants this role read access to it.
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+for APP in ${hosted_apps}; do
+  APP_BUCKET="$APP-$ACCOUNT_ID"
+  if TAG=$(aws s3 cp "s3://$APP_BUCKET/deploy/current" - 2>/dev/null) && [ -n "$TAG" ]; then
+    mkdir -p "/opt/$APP"
+    aws s3 cp --recursive --only-show-errors "s3://$APP_BUCKET/deploy/bundles/$TAG/" "/opt/$APP/"
+    bash "/opt/$APP/deploy.sh" "$TAG" || echo "WARNING: $APP did not redeploy (see above)"
+  fi
+done
