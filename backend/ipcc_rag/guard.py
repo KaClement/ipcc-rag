@@ -70,7 +70,7 @@ TOPIC_SCHEMA = {
 }
 
 
-def topic_params(question: str, model: str = "claude-haiku-5-5") -> dict:
+def topic_params(question: str, model: str) -> dict:
     return dict(model=model, max_tokens=1024, system=TOPIC_SYSTEM, output_config={
                     "effort": "low", "format": {"type": "json_schema", "schema": TOPIC_SCHEMA}},
                 messages=[{"role": "user", "content": f"<message>\n{question}\n</message>"}])

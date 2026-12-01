@@ -12,6 +12,8 @@ def _list(name, default):
 class Settings:
     database_url: str = os.environ.get("IPCC_DATABASE_URL", "postgresql://ipcc:ipcc@localhost:5433/ipcc")
     embed_model: str = os.environ.get("IPCC_EMBED_MODEL", "e5-large")
+    # where Claude runs: "anthropic" (ANTHROPIC_API_KEY) or "bedrock" (AWS credentials + AWS_REGION, Bedrock model id)
+    llm_provider: str = os.environ.get("IPCC_LLM_PROVIDER", "anthropic")
     agent_model: str = os.environ.get("IPCC_AGENT_MODEL", "claude-haiku-5-5")
     agent_effort: str = os.environ.get("IPCC_AGENT_EFFORT", "medium")
     # role used by the agent's run_sql tool (SELECT on a few tables only; created at startup)

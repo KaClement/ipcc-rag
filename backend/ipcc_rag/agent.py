@@ -19,7 +19,7 @@ import anthropic
 from anthropic import beta_tool
 from anthropic.types.beta import BetaMessage
 
-from . import db, guard
+from . import db, guard, llm
 from .cache import Cache
 from .retrieval import Embedder
 
@@ -92,8 +92,9 @@ class IPCCAgent:
 
     def __init__(self, model=MODEL, embed_model="e5-large", cache_dir=None, effort="medium",
                  embedder: Embedder | None = None, conn=None, cache: Cache | None = None,
-                 agent_db_url: str | None = None, topic_check: bool = True):
-        self.client = anthropic.Anthropic()
+                 agent_db_url: str | None = None, topic_check: bool = True, provider: str = "anthropic"):
+        self.provider = provider
+        self.client = llm.make_client(provider)
         self.cache = cache
         self._conn = conn
         self.agent_db_url = agent_db_url or os.environ.get("IPCC_AGENT_DATABASE_URL", db.DEFAULT_AGENT_URL)
@@ -242,7 +243,7 @@ class IPCCAgent:
         """Cheap screen before the agent runs (fails open: an error here never blocks a question)."""
         usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "llm_cache_hits": 0}
         try:
-            verdict = guard.parse_topic(self._create(guard.topic_params(question), cache, usage))
+            verdict = guard.parse_topic(self._create(guard.topic_params(question, self.model), cache, usage))
         except anthropic.APIError:
             return True
         return verdict is not False
@@ -272,7 +273,8 @@ class IPCCAgent:
         trace = Result(answer="")
         tools = self._tools(trace, conn, cache)
         by_name = {t.name: t for t in tools}
-        extra = {} if "haiku" in self.model else {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+        fallbacks = llm.supports_server_fallbacks(self.provider) and "haiku" not in self.model
+        extra = {} if not fallbacks else {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
         base = dict(model=self.model, max_tokens=16000, system=SYSTEM, tools=[t.to_dict() for t in tools],
                     output_config={"effort": self.effort}, cache_control={"type": "ephemeral"}, **extra)
         messages = [{"role": "user", "content": question}]

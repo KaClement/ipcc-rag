@@ -4,10 +4,15 @@ import { REPORT_INFO } from "./reports";
 
 type Mode = "ask" | "search";
 
+// 6 of 8 bring back figures (checked on the live site: each returns verified figures)
 const EXAMPLES = [
+  "Show me the figure of temperature increase over time.",
+  "Show the figure of projected sea level rise to 2100 under different scenarios.",
+  "Show the map of observed changes in hot extremes across world regions.",
+  "Show the figure of global greenhouse gas emissions over time.",
+  "Show the figure of how extreme heat events become more frequent with warming.",
+  "Show the figure of climate risks increasing with each level of global warming.",
   "How much has the world warmed since pre-industrial times?",
-  "What are the projected sea level rise ranges by 2100 under SSP1-2.6 and SSP5-8.5?",
-  "Which mitigation options have the largest potential to reduce emissions by 2030?",
   "What are the limits to adaptation for coastal communities?",
 ];
 

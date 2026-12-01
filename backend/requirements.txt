@@ -1,7 +1,7 @@
 # API runtime (the Docker image installs only this)
 fastapi>=0.115
 uvicorn[standard]>=0.30
-anthropic>=2.14
+anthropic[bedrock]>=2.14
 pydantic>=2.14
 psycopg[binary]>=3.3
 redis>=5.2

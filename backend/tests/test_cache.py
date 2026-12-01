@@ -146,6 +146,7 @@ def agent(monkeypatch, cache):
          "text": "1.1°C", "section_id": None, "figure_id": None, "table_id": None, "cross_refs": []}])
     a = agent_mod.IPCCAgent.__new__(agent_mod.IPCCAgent)
     a.model, a.effort, a.embedder, a.cache, a._conn = "claude-haiku-5-5", "low", FakeEmbedder(), cache, object()
+    a.provider = "anthropic"
     a.topic_check, a.agent_db_url = False, "postgresql://unused"
     a.client = type("C", (), {"beta": type("B", (), {"messages": FakeMessages()})()})()
     return a
