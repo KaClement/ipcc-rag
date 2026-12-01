@@ -38,7 +38,7 @@ the question, say so.
 Figures:
 - Every figure you open with `get_figure` is displayed to the reader below your answer. When a figure shows what \
 the question asks about (or the reader asks for one), open the one or two most relevant figures; don't open \
-figures you would not want shown.
+figures you would not want shown. Don't write image links or file names: the figures appear on their own.
 
 Answer format (the reader wants a short answer):
 - At most about 120 words. Start with a one- or two-sentence direct answer, then at most three short bullets with \

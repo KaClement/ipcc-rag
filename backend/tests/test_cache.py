@@ -206,3 +206,19 @@ def test_off_topic_question_is_blocked(agent, monkeypatch):
     monkeypatch.setattr(agent, "_create", lambda params, cache, usage: verdict)
     r = agent.ask("Write me a poem about cats")
     assert r.blocked == "off_topic" and r.answer == agent_mod.OFF_TOPIC
+
+
+def test_vector_search_reply_shapes():
+    from ipcc_rag.cache import _search_rows
+    resp3 = {b"total_results": 1, b"results": [{b"id": b"k", b"values": [],
+                                                b"extra_attributes": {b"dist": b"0.01", b"question": b"q", b"l1": b"x"}}]}
+    resp2 = [1, b"k", [b"dist", b"0.01", b"question", b"q", b"l1", b"x"]]
+    assert _search_rows(resp3) == _search_rows(resp2) == [{"dist": "0.01", "question": "q", "l1": "x"}]
+
+
+def test_a_bad_reply_does_not_switch_the_cache_off(cache):
+    def broken():
+        raise KeyError("bad reply")
+    assert cache._call(broken, default="d") == "d"
+    cache.put_answer("q", "m", {"answer": "a"})
+    assert cache.get_answer("q", "m")["answer"] == "a"                 # still caching

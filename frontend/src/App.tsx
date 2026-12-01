@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { apiUrl, ask, figureImage, search, REPORTS, type AskResponse, type Figure, type Passage, type Report } from "./api";
 import { REPORT_INFO } from "./reports";
 
@@ -67,6 +67,15 @@ function AskView() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+
+  // the question box grows with its text, so the whole question is always visible
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [question]);
 
   async function submit(e?: FormEvent, q = question) {
     e?.preventDefault();
@@ -113,11 +122,8 @@ function AskView() {
           <textarea
             id="q"
             value={question}
-            onChange={(e) => {
-              setQuestion(e.target.value);
-              e.target.style.height = "auto";
-              e.target.style.height = `${e.target.scrollHeight}px`;
-            }}
+            ref={box}
+            onChange={(e) => setQuestion(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && submit(e)}
             placeholder="Ask anything about climate change…"
             rows={1}
@@ -126,10 +132,6 @@ function AskView() {
             {loading ? <span className="spinner" /> : <SendIcon />}
           </button>
         </form>
-        <p className="hero-hint">
-          Enter to ask · Shift + Enter for a new line · Don't include personal information: it is removed
-          automatically, and questions are processed by Anthropic's Claude.
-        </p>
       </Hero>
 
       <main className="wrap content">
@@ -463,6 +465,7 @@ type Jump = (report: Report, page: string | null) => void;
 /** Minimal Markdown: paragraphs, bullet lists, headings, **bold**, *italic*. Citations like [WGI, SPM A.1, p. 4] become chips. */
 function renderAnswer(md: string, jump: Jump): ReactNode[] {
   const out: ReactNode[] = [];
+  md = md.replace(/!\[[^\]]*\]\([^)]*\)/g, "");      // markdown images: figures are shown below the answer
   md.split(/\n{2,}/).forEach((block, i) => {
     const h = block.match(/^#{1,4}\s+(.*)/);
     if (h) {

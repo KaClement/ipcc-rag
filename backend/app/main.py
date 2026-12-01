@@ -13,6 +13,7 @@ GET  /api/cache/stats                 hit/miss counters of the four cache layers
 import hmac
 from contextlib import asynccontextmanager
 
+import anthropic
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -113,7 +114,12 @@ def ask(req: AskRequest, conn=Depends(get_conn), agent: IPCCAgent = Depends(get_
     if req.no_cache and not (settings.admin_token and x_admin_token
                              and hmac.compare_digest(x_admin_token.encode(), settings.admin_token.encode())):
         raise HTTPException(403, "no_cache requires the admin token")
-    res = agent.ask(req.question, conn=conn, use_cache=not req.no_cache)
+    try:
+        res = agent.ask(req.question, conn=conn, use_cache=not req.no_cache)
+    except (anthropic.RateLimitError, anthropic.InternalServerError, anthropic.APIConnectionError) as e:
+        # still failing after the client's retries: the model service is busy, not a bug
+        raise HTTPException(503, "The model service is busy. Please try again in a minute.",
+                            headers={"Retry-After": "60"}) from e
     seen = list(dict.fromkeys(res.chunk_ids))                    # unique, in retrieval order
     sources = [_passage(r) for r in db.fetch_chunks(conn, seen)]
     figures = [fig for fid in res.figure_ids[:3] if (fig := _figure(conn, fid))]

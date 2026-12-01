@@ -14,20 +14,27 @@ from anthropic.lib.bedrock import AnthropicBedrock
 PROVIDERS = ("anthropic", "bedrock")
 
 
+# Rate limits (429) and overload (529) are retried with exponential backoff that honours retry-after; a low
+# requests-per-minute quota (Bedrock: 10/min for a new account) then means a slower answer, not an error.
+MAX_RETRIES = 6
+
+
 def make_client(provider: str = "anthropic"):
     if provider == "anthropic":
-        return anthropic.Anthropic()
+        return anthropic.Anthropic(max_retries=MAX_RETRIES)
     if provider == "bedrock":
-        return AnthropicBedrock()            # needs the "bedrock" extra (boto3) for request signing
+        return AnthropicBedrock(max_retries=MAX_RETRIES)   # needs the "bedrock" extra (boto3) for request signing
     raise ValueError(f"unknown LLM provider {provider!r}; expected one of {PROVIDERS}")
 
 
-# models that reject output_config.effort (400 "This model does not support the effort parameter")
-_NO_EFFORT = ("haiku-4-5", "claude-3")
+# Older models reject output_config.effort (400 "This model does not support the effort parameter").
+# No temperature either: the API rejects it ("temperature: Extra inputs are not permitted"), so repeat answers
+# come from the cache, not from sampling settings.
+_OLDER = ("haiku-4-5", "claude-3")
 
 
 def supports_effort(model: str) -> bool:
-    return not any(m in model for m in _NO_EFFORT)
+    return not any(m in model for m in _OLDER)
 
 
 def output_config(model: str, effort: str, **extra) -> dict:

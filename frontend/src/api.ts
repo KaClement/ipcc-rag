@@ -48,6 +48,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   });
   if (r.status === 429) throw new Error("Too many requests from your connection. Please wait a minute and try again.");
   if (r.status === 413) throw new Error("This question is too long.");
+  if (r.status === 503) throw new Error("The service is busy right now. Please try again in a minute.");
   if (!r.ok) throw new Error(`The service could not answer (error ${r.status}). Please try again later.`);
   return r.json() as Promise<T>;
 }

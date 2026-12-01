@@ -67,6 +67,9 @@ class Cache:
         self._down_until = 0.0
         self._indexes: set[str] = set()
         self._vector_search = True             # False when the server has no FT.* commands (then brute force)
+        # errors that mean "Redis is unreachable": caching pauses for retry_after seconds. Any other error
+        # (a bad reply, a bug) only skips that one call, so it can never switch the whole cache off.
+        self.down_errors: tuple = (ConnectionError, TimeoutError, OSError)
 
     @classmethod
     def from_url(cls, url: str | None, corpus_version: str, **kw):
@@ -79,7 +82,9 @@ class Cache:
             log.warning("redis package not installed: caching disabled")
             return None
         client = redis.Redis.from_url(url, socket_timeout=0.5, socket_connect_timeout=0.5)
-        return cls(client, corpus_version, **kw)
+        cache = cls(client, corpus_version, **kw)
+        cache.down_errors += (redis.ConnectionError, redis.TimeoutError)
+        return cache
 
     # --- plumbing ------------------------------------------------------------------------------------------
     def _call(self, fn, *args, default=None, **kw):
@@ -87,9 +92,12 @@ class Cache:
             return default
         try:
             return fn(*args, **kw)
-        except Exception as e:                                  # fail open
+        except self.down_errors as e:                           # fail open
             log.warning("redis unavailable (%s): caching off for %ss", type(e).__name__, self.retry_after)
             self._down_until = time.monotonic() + self.retry_after
+            return default
+        except Exception:
+            log.exception("cache call failed (skipped)")
             return default
 
     def _count(self, layer, hit: bool):
@@ -167,11 +175,7 @@ class Cache:
                 res = self.r.execute_command("FT.SEARCH", name, f"*=>[KNN {n} @vec $v AS dist]", "SORTBY", "dist",
                                              "RETURN", 3, "dist", "question", "l1", "LIMIT", 0, n,
                                              "DIALECT", 2, "PARAMS", 2, "v", q.tobytes())
-                out = []
-                for f in res[2::2]:                             # [total, key1, fields1, key2, fields2, ...]
-                    d = {_s(f[i]): _s(f[i + 1]) for i in range(0, len(f), 2)}
-                    out.append((1 - float(d["dist"]), d["question"], d["l1"]))
-                return out
+                return [(1 - float(d["dist"]), d["question"], d["l1"]) for d in _search_rows(res)]
             out = []                                            # brute force (tests, Redis without search)
             for key in self.r.scan_iter(match=self._sem_prefix(model) + "*"):
                 h = self.r.hgetall(key)
@@ -216,6 +220,17 @@ class Cache:
 
     def put_llm(self, params: dict, message: dict):
         self._set_json(self._llm_key(params), message)
+
+
+def _search_rows(res) -> list[dict]:
+    """FT.SEARCH documents as {field: value}, from either reply shape:
+    RESP2 list [total, key1, [f, v, ...], key2, ...] or RESP3 dict {results: [{extra_attributes: {f: v}}]}
+    (redis-py 8 speaks RESP3 by default)."""
+    if isinstance(res, dict):
+        res = {_s(k): v for k, v in res.items()}
+        docs = [{_s(k): v for k, v in doc.items()} for doc in res.get("results", [])]
+        return [{_s(k): _s(v) for k, v in (d.get("extra_attributes") or {}).items()} for d in docs]
+    return [{_s(f[i]): _s(f[i + 1]) for i in range(0, len(f), 2)} for f in res[2::2]]
 
 
 def _s(v):

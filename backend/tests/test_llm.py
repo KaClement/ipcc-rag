@@ -26,3 +26,4 @@ def test_effort_only_for_models_that_take_it():
     haiku45 = "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
     assert llm.output_config(haiku45, "low") == {}
     assert llm.output_config(haiku45, "low", format={"type": "json_schema"}) == {"format": {"type": "json_schema"}}
+
