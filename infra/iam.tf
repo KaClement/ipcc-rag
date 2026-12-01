@@ -15,9 +15,10 @@ data "aws_iam_openid_connect_provider" "github" {
 
 locals {
   github_oidc_arn = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
+  github_sub      = var.github_oidc_sub_prefix != "" ? var.github_oidc_sub_prefix : "repo:${var.github_repository}"
   github_subjects = {
-    deploy = ["repo:${var.github_repository}:environment:production"]
-    infra  = ["repo:${var.github_repository}:environment:production", "repo:${var.github_repository}:pull_request"]
+    deploy = ["${local.github_sub}:environment:production"]
+    infra  = ["${local.github_sub}:environment:production", "${local.github_sub}:pull_request"]
   }
 }
 

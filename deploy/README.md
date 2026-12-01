@@ -38,7 +38,7 @@ eval "$(aws configure export-credentials --profile default --format env)"; expor
    ```
 2. **Infrastructure**
    ```bash
-   cp infra/terraform.tfvars.example infra/terraform.tfvars      # set github_repository, alert_email
+   cp infra/terraform.tfvars.example infra/terraform.tfvars      # set github_repository, github_oidc_sub_prefix, alert_email
    terraform -chdir=infra init -backend-config="bucket=$(terraform -chdir=infra/bootstrap output -raw state_bucket)" \
                                -backend-config="region=eu-central-1"
    terraform -chdir=infra apply -var initial_desired_capacity=0    # everything except a running instance

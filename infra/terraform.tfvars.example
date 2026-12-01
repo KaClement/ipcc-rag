@@ -1,5 +1,7 @@
 # Copy to terraform.tfvars (git-ignored). In GitHub Actions the same values come from TF_VAR_* variables.
 github_repository = "your-github-user/IPCC_RAG"
+# From: gh api repos/OWNER/REPO/actions/oidc/customization/sub  ("sub_claim_prefix"; empty if it is not shown)
+github_oidc_sub_prefix = "repo:your-github-user@12345/IPCC_RAG@67890"
 alert_email       = "" # address for budget alerts; empty = no budget
 # monthly_budget_usd = 30
 # instance_types     = ["t4g.medium"]

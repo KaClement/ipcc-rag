@@ -19,6 +19,17 @@ variable "github_repository" {
   }
 }
 
+variable "github_oidc_sub_prefix" {
+  description = <<-EOT
+    Subject prefix of the repository's GitHub OIDC tokens. Empty: the legacy name-only form "repo:owner/repo".
+    Repositories with immutable subjects use "repo:owner@<owner id>/repo@<repository id>" (safer: a deleted and
+    re-created repository with the same name does not match). Check with:
+      gh api repos/OWNER/REPO/actions/oidc/customization/sub
+  EOT
+  type        = string
+  default     = ""
+}
+
 variable "create_github_oidc_provider" {
   description = "false if the account already has the token.actions.githubusercontent.com OIDC provider"
   type        = bool
